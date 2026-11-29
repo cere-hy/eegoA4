@@ -13,11 +13,41 @@
 #include <InflateStream.h>
 #include <Logging.h>
 
+#include <cstdlib>
 #include <cstring>
 
 namespace wallpaper {
 
 namespace {
+
+// 000-39b3c · 根治 BLE host task 栈溢出（stack canary watchpoint）。
+// 原实现把 18.9KB 的 strip/行缓冲开成 decodeWallpaper() 的局部数组，而
+// validateWallpaperFile() 由 rxEnd() 在 NimBLE host task（栈 4–6KB）上同步调用，
+// 第一帧 IDAT 就写穿栈。现把全部大缓冲集中到一次堆分配：栈上只留一个指针，
+// 用完即 free（非 static，不永久占 RAM，两个调用者并发安全）。
+constexpr uint32_t kPlaneRowBytes = kWpWidth / 8;                       // 96
+constexpr size_t kStripBytes = static_cast<size_t>(kPlaneRowBytes) * kWpStripRows;  // 7680
+
+struct DecodeScratch {
+  uint8_t header[kWpHeaderBytes];  // 57 —— PNG 头也搬走：崩溃栈不再出现 89 50 4E 47
+  uint8_t order[4];                // 4
+  uint8_t rawRow[kWpWidth];        // 768
+  uint8_t remappedRow[kWpWidth];   // 768
+  uint8_t lsbStrip[kStripBytes];   // 7680
+  uint8_t msbStrip[kStripBytes];   // 7680
+  uint8_t fillBuf[2048];           // 2048 —— IO bounce，与 InflateStream 同范式
+};                                  // 19005 B ≈ 18.5KB，全部在堆（uint8_t 数组无对齐填充）
+
+// 栈上 4/8B guard：任何 return 路径都自动 free 工作区。
+class ScratchGuard {
+ public:
+  explicit ScratchGuard(DecodeScratch* p) : p_(p) {}
+  ~ScratchGuard() { std::free(p_); }
+  ScratchGuard(const ScratchGuard&) = delete;
+  ScratchGuard& operator=(const ScratchGuard&) = delete;
+ private:
+  DecodeScratch* p_;
+};
 
 bool readBE32(HalFile& f, uint32_t& v) {
   uint8_t b[4];
@@ -47,11 +77,13 @@ bool findNextIdat(HalFile& f, uint32_t& chunkRemaining) {
   }
 }
 
+// 000-39b3c: buf 改为指向堆工作区，FillCtx 自身保持小栈帧（3 字段 + 1 指针）。
 struct FillCtx {
   HalFile* file;
   uint32_t chunkRemaining;
   bool finished;
-  uint8_t buf[2048];
+  uint8_t* buf;       // 指向 DecodeScratch::fillBuf（堆）
+  size_t bufCap;      // 2048
 };
 
 size_t fillCallback(void* vctx, const uint8_t** data) {
@@ -61,7 +93,7 @@ size_t fillCallback(void* vctx, const uint8_t** data) {
     if (!ctx->file->seekCur(4)) { ctx->finished = true; return 0; }  // 跳过上一个 IDAT 的 CRC
     if (!findNextIdat(*ctx->file, ctx->chunkRemaining)) { ctx->finished = true; return 0; }
   }
-  size_t want = sizeof(ctx->buf);
+  size_t want = ctx->bufCap;
   if (want > ctx->chunkRemaining) want = ctx->chunkRemaining;
   const int n = ctx->file->read(ctx->buf, want);
   if (n <= 0) { ctx->finished = true; return 0; }
@@ -77,20 +109,30 @@ size_t fillCallback(void* vctx, const uint8_t** data) {
 DecodeResult decodeWallpaper(HalFile& file, StripSink sink, void* sinkCtx) {
   DecodeResult result{kWpUnusable, kWpStageHeader, 0, {}, {}, {}};
 
-  uint8_t header[kWpHeaderBytes];
+  // 000-39b3c: 18.9KB 大缓冲一次性从堆取，栈帧降到 ~百字节。OOM 时按 unusable 停手。
+  DecodeScratch* sc = static_cast<DecodeScratch*>(std::malloc(sizeof(DecodeScratch)));
+  if (!sc) {
+    LOG_ERR("WALL", "WALLPAPER decode scratch OOM (%u bytes)",
+            static_cast<unsigned>(sizeof(DecodeScratch)));
+    result.stage = kWpStageHeader;
+    return result;
+  }
+  ScratchGuard guard(sc);
+
+  uint8_t* const header = sc->header;
   if (file.read(header, kWpHeaderBytes) != kWpHeaderBytes) return result;
 
   WpMeta meta;
   if (checkHeader(header, meta) != kWpOk) return result;
 
-  uint8_t order[4];
+  uint8_t* const order = sc->order;
   if (sortPalette(header + kPlteDataOffset, order) != kWpOk) {
     result.stage = kWpStagePlte;
     return result;
   }
 
   // 定位 IDAT：前置 57 字节后紧跟的可能是 tRNS 等 ancillary，findNextIdat 会跳过。
-  FillCtx fillCtx{&file, 0, false, {}};
+  FillCtx fillCtx{&file, 0, false, sc->fillBuf, sizeof(sc->fillBuf)};
   if (!findNextIdat(file, fillCtx.chunkRemaining)) return result;
 
   InflateStream reader;
@@ -99,11 +141,10 @@ DecodeResult decodeWallpaper(HalFile& file, StripSink sink, void* sinkCtx) {
   reader.setZlibWrapped();
 
   const uint32_t rowBytes = kWpWidth;                 // bitDepth=8/colorType=3：每像素 1 字节索引
-  const uint32_t planeRowBytes = kWpWidth / 8;        // 96
-  uint8_t rawRow[768];
-  uint8_t remappedRow[768];                            // 换序后 code，CRC 覆盖它（x8）
-  uint8_t lsbStrip[planeRowBytes * kWpStripRows];     // 96×80 = 7680
-  uint8_t msbStrip[planeRowBytes * kWpStripRows];
+  uint8_t* const rawRow = sc->rawRow;
+  uint8_t* const remappedRow = sc->remappedRow;       // 换序后 code，CRC 覆盖它（x8）
+  uint8_t* const lsbStrip = sc->lsbStrip;             // 96×80 = 7680
+  uint8_t* const msbStrip = sc->msbStrip;
 
   uint32_t crc = 0;
   uint16_t y = 0;
@@ -112,8 +153,8 @@ DecodeResult decodeWallpaper(HalFile& file, StripSink sink, void* sinkCtx) {
 
   while (y < kWpHeight) {
     const int rows = (kWpHeight - y < kWpStripRows) ? (kWpHeight - y) : kWpStripRows;
-    std::memset(lsbStrip, 0, sizeof(lsbStrip));
-    std::memset(msbStrip, 0, sizeof(msbStrip));
+    std::memset(lsbStrip, 0, kStripBytes);
+    std::memset(msbStrip, 0, kStripBytes);
 
     for (int r = 0; r < rows; ++r) {
       uint8_t filter;
@@ -124,8 +165,8 @@ DecodeResult decodeWallpaper(HalFile& file, StripSink sink, void* sinkCtx) {
       // rawRow 即反滤波后的索引原值（filter=0 无需反滤波）；
       // 绝不经过灰度转换（那是 8bit 灰度，不是索引）——陷阱条目。
 
-      if (remapRow(rawRow, order, lsbStrip + static_cast<size_t>(r) * planeRowBytes,
-                   msbStrip + static_cast<size_t>(r) * planeRowBytes,
+      if (remapRow(rawRow, order, lsbStrip + static_cast<size_t>(r) * kPlaneRowBytes,
+                   msbStrip + static_cast<size_t>(r) * kPlaneRowBytes,
                    remappedRow) != kWpOk) {
         reader.deinit();
         result.stage = kWpStageIndex;

@@ -125,7 +125,9 @@ uint8_t rxEnd() {
   if (Storage.exists(kWallpaperPart)) {
     HalFile f;
     if (Storage.openFileForRead("WALL", kWallpaperPart, f)) {
-      uint8_t buf[512];
+      // 000-39b3c: 256B 分块回读（CRC 流式逐块累加，结果与 512B 完全一致）；
+      // 配合 -Wframe-larger-than=512，rxEnd 帧从 544B 降到 <512B。
+      uint8_t buf[256];
       int n;
       while ((n = f.read(buf, sizeof(buf))) > 0) {
         diskCrc = crc32Update(diskCrc, buf, static_cast<size_t>(n));
