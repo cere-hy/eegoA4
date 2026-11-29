@@ -14,6 +14,8 @@
 #include <I18n.h>
 #include <Memory.h>
 #include <PNGdec.h>
+#include <WallpaperDecoderApi.h>  // 000-39b3e: 自动休眠壁纸优先（showWallpaper 已含上屏）
+#include <WallpaperReceiverApi.h>  // 000-39b3e: kWallpaperFinal 落盘路径
 #include <Xtc.h>
 
 #include <algorithm>
@@ -1111,6 +1113,19 @@ void SleepActivity::renderCoverSleepScreen() const {
 }
 
 void SleepActivity::renderLastScreenSleepScreen() const {
+  // 000-39b3e: 壁纸优先。壁纸是完整画面，必须在任何绘制动作之前上屏；
+  // 放在最开头（保留当前帧的差分基准之前），成功即铺满并直接返回。
+  // showWallpaper 内部已含上屏（返回 PUSH_RES_OK 仅当解码成功且已 displayGrayBuffer）。
+  // 失败或不存在 → 回退原 QUICK_RESUME「当前帧 + 月亮 + 差分 FAST」，原逻辑一行不改。
+  if (Storage.exists(wallpaper_rx::kWallpaperFinal)) {
+    if (wallpaper::showWallpaper(renderer, wallpaper_rx::kWallpaperFinal, nullptr) == PUSH_RES_OK) {
+      LOG_DBG("SLP", "sleep screen: wallpaper");
+      return;
+    }
+    // 本仓库无 LOG_WARN；LOG_INF 在所有 LOG_LEVEL 可见，保证判据 4 的 fallback moon 可读。
+    LOG_INF("SLP", "sleep screen: wallpaper failed, fallback moon");
+  }
+
   int top, right, bottom, left;
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
   // Clear the rounded bottom corner too: how far its arc cuts in at the icon's bottom row.
