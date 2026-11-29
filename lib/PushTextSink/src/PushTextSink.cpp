@@ -90,6 +90,17 @@ static void emitWallpaperResult(uint8_t res) {
             (unsigned)res, (unsigned)op, (unsigned)n);
 }
 
+/// 000-39b3b: 壁纸 BEGIN 成功后回 READY(0x10)，APK 收到才开始发 DATA。
+/// 与文本路径【同一编码器、同一入参】：push_sink_core.c 里是
+///   emit_status(c, PUSH_ST_READY, NULL, 0) → push_status_encode(0x10, NULL, 0)
+/// 得到【仅 1 字节 opcode、body 长 0】的帧（STATUS 日志 len=1 是帧总长，非 body 长）。
+/// 这里逐字复用同一调用，保证字节形态与文本路径逐字节一致；不手写第二份编码。
+/// 不发 DONE——DONE 仍只在 END 分支 rxEnd 校验通过后由 emitWallpaperResult 上报一次。
+static void emitReady() {
+  g_core.status_len = push_status_encode(PUSH_ST_READY, nullptr, 0,
+                                         g_core.status, sizeof(g_core.status));
+}
+
 // PROGRESS throttle: at most one status notification per 400 ms.
 uint32_t g_lastProgressMs = 0;
 constexpr uint32_t kProgressGapMs = 400u;
@@ -430,9 +441,16 @@ void onCtrl(uint8_t op, const uint8_t* frame, size_t len) {
       // 通过后由下方 END 分支的 rxEnd 结果上报一次。
       const uint8_t res = wallpaper_rx::rxBegin(b.total_len, b.crc32);
       if (res != PUSH_RES_OK) {
+        // 失败：立即回 ERR（UNUSABLE/WRITE_FAIL/BUSY），不发 READY。
         emitWallpaperResult(res);
         emitStatus(now);
+        return;
       }
+      // 000-39b3b: 成功：回 READY(0x10)，告诉 APK 可以开始发 DATA。
+      // 与文本路径同源编码（emitReady 内 push_status_encode(0x10,NULL,0)）。
+      // 绝不在此发 DONE——APK 收到 DONE 会停发 DATA（b3a 缺陷 A）。
+      emitReady();
+      emitStatus(now);
       return;
     }
 
