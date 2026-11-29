@@ -205,6 +205,12 @@ class SdCardFontSystem {
   };
   static constexpr size_t MAX_TTF_VARIANTS = TextBlock::MAX_WORD_FONTS + 2;
   std::vector<TtfVariant> ttfVariants_;
+  // 000-40b B-3: per-slot fallback ctx for SIZE variants of the SD vector face.
+  // Before this only ttf_ itself carried the tier①(builtin)/tier②(PIF1) chain;
+  // a 12/16pt variant handed CJK straight to the placeholder — which is what
+  // "AI 中文位图偏大、同段字号不齐" looked like on screen. Same lifetime rule
+  // as sdTtfFallback_ (system-wide, never freed while handlers are live).
+  pushembedfont::FallbackContext sdVariantCtx_[MAX_TTF_VARIANTS];
   bool loadTtfVariant(uint8_t pointSize, int fontId);
   void clearTtfVariants(GfxRenderer& renderer);
 #endif  // CROSSPOINT_VECTOR_FONTS

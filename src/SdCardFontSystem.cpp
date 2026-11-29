@@ -78,6 +78,15 @@ void SdCardFontSystem::refreshSdVectorFallback() {
   // is the embedded builtin face (pushTtf_). Tier③ deliberately unset.
   if (ttf_ && pushTtf_) {
     pushembedfont::installSdVectorFallback(*ttf_, sdTtfFallback_, *pushTtf_);
+    // 000-40b B-3: size variants of the same face need the identical chain.
+    // Slot index == position in ttfVariants_; erase() shifts positions, so every
+    // path that mutates the list re-runs this to keep ctx<->font in step.
+    const size_t n = ttfVariants_.size() < MAX_TTF_VARIANTS ? ttfVariants_.size() : MAX_TTF_VARIANTS;
+    for (size_t i = 0; i < n; ++i) {
+      if (ttfVariants_[i].font) {
+        pushembedfont::installSdVectorFallback(*ttfVariants_[i].font, sdVariantCtx_[i], *pushTtf_);
+      }
+    }
   }
 #endif
 }
@@ -627,6 +636,11 @@ bool SdCardFontSystem::loadTtfVariant(const uint8_t pointSize, const int fontId)
   font->setDiagFontId(fontId);  // DIAG only; stamp for [ADV] trace
 #endif
   ttfVariants_.push_back({fontId, ++variantClock_, std::move(font)});
+  // 000-40b B-3: a variant used to be handed out with NO secondary chain, so a
+  // CJK codepoint missing from an SD vector face fell straight to the
+  // placeholder instead of tier① builtin / tier② PIF1. Relink every slot here
+  // (also re-syncs ctx positions after the eviction erase above).
+  refreshSdVectorFallback();
   return true;
 }
 

@@ -53,6 +53,22 @@ int main(int argc, char** argv) {
   const int px = pif1PxFromEmPx(ppem);             // converter under test
   CHECK(px == 42, "pif1PxFromEmPx(29.17)=42 (x1.448)");
 
+  // 000-40b z25: the four point sizes the firmware actually asks for. UI 8/10/12
+  // (builtin variants) and reader/AI-definition 16. em ppem = pt*150/72, then
+  // the converter applies (asc-desc)/upem = 1.448. A regression here is exactly
+  // the "bitmap CJK visibly larger than the vector run beside it" symptom.
+  {
+    struct PtPx { int pt; int px; const char* msg; };
+    const PtPx kPt[] = {{8, 24, "pif1 px @8pt == 24"},
+                        {10, 30, "pif1 px @10pt == 30"},
+                        {12, 36, "pif1 px @12pt == 36"},
+                        {16, 48, "pif1 px @16pt == 48"}};
+    for (const auto& e : kPt) {
+      const float em = e.pt * 150.0f / 72.0f;
+      CHECK(pif1PxFromEmPx(em) == e.px, e.msg);
+    }
+  }
+
   // Vector CJK baseline: use 国/中/大/字 which ARE in builtin.ttf.
   const unsigned vecCJK[] = {0x56FD, 0x4E2D, 0x5927, 0x5B57};
   int vhSum=0, vadvSum=0, vtopSum=0, vn=0;

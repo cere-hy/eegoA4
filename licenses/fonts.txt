@@ -205,6 +205,12 @@ This Font Software is licensed under the SIL Open Font License, Version 1.1.
 
 This license is also available with a FAQ at: http://scripts.sil.org/OFL
 
+NOTE (000-40b): assets/fonts/builtin.ttf — the embedded fallback face, a Noto
+Sans SC (OFL) subset — carries the IPA glyphs (U+0250..U+02FF range subset,
+17 codepoints actually added) taken from SourceSans3. Both faces are OFL 1.1,
+which permits merging; the Source Sans glyphs are unmodified outlines and the
+file keeps the "Noto Sans SC" internal name unchanged for stable font ids.
+Run tools: 000-40b_ipa_verify.py documents and re-checks the merge.
 
 Full terms: see the shared OFL 1.1 section at the end of this file.
 
