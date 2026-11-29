@@ -131,6 +131,10 @@ class ClipSelectionActivity final : public Activity {
   int aiButtonAt(int x, int y) const;  // 0 = AI button hit, -1 = elsewhere
   void openFullDefinition();  // card BODY tap -> full-screen local def (setResult + finish)
   Rect cardRect() const;
+  // 000-40a A-3: the definition flattened to one display line (\n/\r -> space,
+  // \x01 headword marker dropped). Shared by cardRect() (width measurement) and
+  // drawDefinitionCard() (wrapping) so both see the identical string.
+  std::string flatDefinition() const;
   Rect cardAiButtonRect(const Rect& card) const;
   Rect cardAiHitRect(const Rect& card) const;  // decoupled 60x55 touch target (visual 45x40)
   void beginAiQuery();      // AI-wire: fire 0x1A via injected handler, enter AiPending

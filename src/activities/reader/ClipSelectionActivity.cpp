@@ -981,6 +981,19 @@ void ClipSelectionActivity::runCardLookup() {
   requestUpdate();
 }
 
+std::string ClipSelectionActivity::flatDefinition() const {
+  // Flatten RPD1 plain-text definition (\n separated, \x01 headword marker)
+  // into a single display line. Used both to measure the card's natural width
+  // and to feed wrappedText, so the two never disagree about the string.
+  std::string flat;
+  flat.reserve(cardDefinition_.size());
+  for (const char c : cardDefinition_) {
+    if (c == '\x01') continue;  // headword marker — already shown as the bold row
+    flat += (c == '\n' || c == '\r') ? ' ' : c;
+  }
+  return flat;
+}
+
 Rect ClipSelectionActivity::cardRect() const {
   // Keep the popup width unchanged (same two-slot width as the legacy bar),
   // grow only the height upward so N definition lines fit.
@@ -1005,7 +1018,18 @@ Rect ClipSelectionActivity::cardRect() const {
   // definition text. Still capped by the safe area.
   const int legacyWidth = count * (labelWidth + padding * 2) + padding * (count + 1);
   const int oldAiBtnW = renderer.getTextWidth(font, "AI") + padding * 2;
-  const int width = std::min(safe.width, legacyWidth + std::max(0, CARD_AI_VIS_W - oldAiBtnW));
+  // 000-40a A-3: the width used to be built from the "查词" label only, so the
+  // definition never took part in it and phonetic lines were split mid-symbol.
+  // Measure the flattened definition's single-line natural width and let it
+  // grow the card; legacyWidth + the AI delta stays the floor (never narrower
+  // than before) and the safe area stays the cap (long text wraps as usual).
+  // The text column is card.width - 3*padding - CARD_AI_VIS_W (drawDefinitionCard),
+  // so the content term carries 3*padding to keep a one-line def unwrapped.
+  const std::string flat = flatDefinition();
+  const int naturalW = flat.empty() ? 0 : renderer.getTextWidth(font, flat.c_str());
+  const int contentW = naturalW + padding * 3 + CARD_AI_VIS_W;
+  const int baselineW = legacyWidth + std::max(0, CARD_AI_VIS_W - oldAiBtnW);
+  const int width = std::min(safe.width, std::max(baselineW, contentW));
   const int lineH = renderer.getLineHeight(font);
   const int height = padding * 2 + lineH * (1 + CARD_MAX_DEF_LINES);  // headword row + N def lines
 
@@ -1256,12 +1280,9 @@ void ClipSelectionActivity::drawDefinitionCard() const {
         renderer.drawText(font, textX, textY, head, true, EpdFontFamily::BOLD);
         // Flatten RPD1 plain-text definition (\n separated, \x01 headword marker)
         // into wrapped lines; overflow is ellipsised by wrappedText at N lines.
-        std::string flat;
-        flat.reserve(cardDefinition_.size());
-        for (const char c : cardDefinition_) {
-          if (c == '\x01') continue;  // headword marker — already shown as the bold row
-          flat += (c == '\n' || c == '\r') ? ' ' : c;
-        }
+        // 000-40a A-3: same helper cardRect() measures with, so width and
+        // wrapping can never see different strings.
+        const std::string flat = flatDefinition();
         const auto lines = renderer.wrappedText(font, flat.c_str(), textW, CARD_MAX_DEF_LINES, EpdFontFamily::REGULAR);
         int y = textY + lineH;
         for (const auto& line : lines) {
