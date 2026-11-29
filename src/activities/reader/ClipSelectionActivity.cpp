@@ -930,8 +930,31 @@ void ClipSelectionActivity::resetCard() {
 
 void ClipSelectionActivity::beginCardLookup() {
   if (cardLookupPending_) return;
-  const int first = std::min(rangeStart, selected);
-  const int last = std::max(rangeStart, selected);
+  int first = std::min(rangeStart, selected);
+  int last = std::max(rangeStart, selected);
+  // 000-40c: a discretionary-hyphen word is stored as two WordBoxes ("dis-" +
+  // "content") because the layout splits it at a line end. Looking up either
+  // fragment alone can never hit a headword. Join the two halves when the
+  // source ranges are exactly adjacent — the layout drops the synthetic '-'
+  // from the prefix's source range (ParsedText.cpp:1930), so equality of
+  // endOffset/startOffset means "same source word, split by hyphenation".
+  // Multi-word drag selections (first != last) are left untouched so a phrase
+  // can never be glued at its edges.
+  if (first == last && selected >= 0 && static_cast<size_t>(selected) < wordCount) {
+    const WordBox& head = words[selected];
+    if (head.discretionaryHyphen && static_cast<size_t>(selected) + 1 < wordCount &&
+        head.endOffset != UINT32_MAX && head.endOffset == words[selected + 1].startOffset) {
+      last = selected + 1;
+      LOG_INF("DICT", "hyphen join: '%s'+'%s'", head.text ? head.text : "",
+              words[selected + 1].text ? words[selected + 1].text : "");
+    } else if (selected > 0 && words[selected - 1].discretionaryHyphen &&
+               words[selected - 1].endOffset != UINT32_MAX &&
+               words[selected - 1].endOffset == head.startOffset) {
+      first = selected - 1;
+      LOG_INF("DICT", "hyphen join (tail): '%s'+'%s'",
+              words[selected - 1].text ? words[selected - 1].text : "", head.text ? head.text : "");
+    }
+  }
   std::string word;
   if (!buildSelectedText(first, last, word) || word.empty()) {
     resetCard();

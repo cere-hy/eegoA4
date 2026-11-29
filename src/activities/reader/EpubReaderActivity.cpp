@@ -194,14 +194,25 @@ bool buildSceneContext(const Page* page, const std::string& word,
   if (!page) return false;
   ctx.clear();
   ctx.reserve(PSC_CTX_MAX);
+  // 000-40c: the lookup joins a hyphenated word into "discontent", while the
+  // block stores it as "dis-" + "content". Rebuild the same joined form here or
+  // ctx.find(word) misses and the AI request degrades to a single-word ctx.
+  bool prevHyphen = false;
   for (const auto& el : page->elements) {
     if (el->getTag() != TAG_PageLine) continue;
     const auto* line = static_cast<const PageLine*>(el.get());
     const auto* block = line ? line->getBlock() : nullptr;
     if (!block || !block->valid()) continue;
     for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      if (!ctx.empty()) ctx.push_back(' ');
+      if (prevHyphen) {
+        // No separator across the split; drop the rendered '-' so the two
+        // halves concatenate into the headword form.
+        if (!ctx.empty() && ctx.back() == '-') ctx.pop_back();
+      } else if (!ctx.empty()) {
+        ctx.push_back(' ');
+      }
       ctx.append(block->wordText(i), block->wordTextLen(i));
+      prevHyphen = block->wordHasDiscretionaryHyphen(i);
       if (ctx.size() >= PSC_CTX_MAX) break;
     }
     if (ctx.size() >= PSC_CTX_MAX) break;
