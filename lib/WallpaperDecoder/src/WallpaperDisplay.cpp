@@ -14,6 +14,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <push_proto.h>
+#include <Arduino.h>  // 000-39b3d 改动4: millis() 量 decode 耗时
 
 #include <cstdio>
 
@@ -30,7 +31,22 @@ const char* stageName(uint8_t stage) {
     case kWpStageRowCount: return "rowcount";
     case kWpStageIndex:    return "index";
     case kWpStageRefresh:  return "refresh";
+    case kWpStageMemory:   return "memory";
     default:               return "header";
+  }
+}
+
+// 000-39b3d 改动4-2: 七段 CRC 日志共用出口 —— showWallpaper 与 validateWallpaperFile
+// 共用，避免格式化逻辑复制两份（体积）。 DecodeResult.seg[7] 在 validate 那次 decode
+// 已算出但此前被丢弃，现在 validate 也打，判据 5 对账从「拷文件+两步 CMD」变为读推送日志。
+void logDecodeSegments(const DecodeResult& dec) {
+  for (int s = 0; s < 7; ++s) {
+    const WpSegRange r = segRowRange(s);
+    LOG_INF("WALL", "IDX_CRC_S%d %08x cum_rows=0..%u seg_rows=%u..%u(%u)",
+            s + 1, static_cast<unsigned>(dec.seg[s]),
+            static_cast<unsigned>(r.end),
+            static_cast<unsigned>(r.begin), static_cast<unsigned>(r.end),
+            static_cast<unsigned>(r.rows));
   }
 }
 
@@ -84,9 +100,19 @@ uint8_t validateWallpaperFile(const char* pngPath, uint8_t* outStage) {
     if (outStage) *outStage = kWpStageHeader;
     return kWpUnusable;
   }
+  // 000-39b3d 改动4-2: 量 decode 耗时（BLE host task 阻塞时长基线）。
+  const uint32_t t0 = millis();
   DecodeResult dec = decodeWallpaper(file, discardStripSink, nullptr);
+  const uint32_t decodeMs = millis() - t0;
   file.close();
   if (outStage) *outStage = dec.stage;
+  if (dec.code == kWpOk) {
+    // 验证路径的 seg[7] 此前被丢弃；现在打出来，判据 5 可直接读推送日志对账。
+    LOG_INF("WALL", "WALLPAPER validate IDX_CRC=%08x S1..S7",
+            static_cast<unsigned>(dec.idxCrc));
+    logDecodeSegments(dec);
+  }
+  LOG_INF("WALL", "WALLPAPER validate decode %ums", static_cast<unsigned>(decodeMs));
   return dec.code;
 }
 
@@ -154,14 +180,8 @@ uint8_t showWallpaper(GfxRenderer& renderer, const char* pngPath,
        static_cast<unsigned>(kWpRawLen), exp);
   // 七段累计 CRC：与 crc_00039b2g.txt 逐字段对齐（cum_rows 在前、seg_rows 在后）。
   // 只有全部校验通过走到这里才打；S7 的 seg_rows=480..551(72) 由 segRowRange 给出。
-  for (int s = 0; s < 7; ++s) {
-    const WpSegRange r = segRowRange(s);
-    LOG_INF("WALL", "IDX_CRC_S%d %08x cum_rows=0..%u seg_rows=%u..%u(%u)",
-            s + 1, static_cast<unsigned>(dec.seg[s]),
-            static_cast<unsigned>(r.end),
-            static_cast<unsigned>(r.begin), static_cast<unsigned>(r.end),
-            static_cast<unsigned>(r.rows));
-  }
+  // 000-39b3d: 抽为共用 helper，validateWallpaperFile 也打同一格式。
+  logDecodeSegments(dec);
   char headHex[kWpHeadTailBytes * 2 + 1];
   char tailHex[kWpHeadTailBytes * 2 + 1];
   bytesToHex(dec.head, kWpHeadTailBytes, headHex);

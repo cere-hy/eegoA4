@@ -38,7 +38,9 @@ constexpr uint8_t kWpOk = 0;
 constexpr uint8_t kWpUnusable = 1;
 
 // 000-39b2a: 失败阶段（WALLPAPER_ERR stage=<值>）。解码器在首个失败点记录，
-// 接线层统一打印；五值 + None，本批不扩。分段后真机排查一眼可分。
+// 接线层统一打印。分段后真机排查一眼可分。
+// 000-39b3d: 新增 kWpStageMemory=7 —— OOM 独立 stage，不再与 header 门禁混同。
+// 【跨端告知】stage 枚举表已变更：新增值 7=memory，APK 侧映射表需同步。
 enum WpStage : uint8_t {
   kWpStageNone = 0,       // 成功
   kWpStageHeader = 1,     // 57B 前置门禁 / IDAT 定位 / inflate 初始化失败
@@ -47,6 +49,7 @@ enum WpStage : uint8_t {
   kWpStageRowCount = 4,   // 截断(<552行) 或 超行(>552行，多读一字节命中)
   kWpStageIndex = 5,      // 索引越界 > 3
   kWpStageRefresh = 6,    // sink 终止 / displayGrayscaleBase 失败
+  kWpStageMemory = 7,     // 000-39b3d: scratch 分配失败（PSRAM OOM），与文件门禁区分
 };
 
 // IDX_HEAD / IDX_TAIL 各取「换序后」索引缓冲的首末 16 字节（= 32 hex 字符），

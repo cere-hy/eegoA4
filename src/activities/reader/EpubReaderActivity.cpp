@@ -21,6 +21,7 @@
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <esp_heap_caps.h>  // 000-39b3d 改动5: PSRAM 水位观察（阅读页进出差值）
 
 #include <algorithm>
 #include <array>
@@ -213,16 +214,29 @@ bool buildSceneContext(const Page* page, const std::string& word,
 
 }  // namespace
 
+// 000-39b3d 改动5: PSRAM 水位观察 —— 判据循环暴露「掉下去约 168KB 回不来」，
+// 六次采样稳定（常驻非泄漏）。打阅读页进出差值，跑五六本书看是否单调下降。
+// 不改行为，只为下一轮判断「是否需要处理」。
+static size_t s_lastPsramFree = 0;
+static void logPsramWater(const char* phase) {
+  const size_t now = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  const long delta = s_lastPsramFree ? static_cast<long>(now) - static_cast<long>(s_lastPsramFree) : 0;
+  LOG_INF("MEM", "PSRAM %s reader: free=%u (%+ld)", phase, static_cast<unsigned>(now), delta);
+  s_lastPsramFree = now;
+}
+
 // B4′ — 0x1A scene emitter lifecycle. Registration follows the reader page;
 // the B3 persistent advertising is untouched (unregister stops emission, not
 // the radio). v1.3 "退出阅读页只注销回调、不停广播".
 void EpubReaderActivity::onEnter() {
   ReaderActivity::onEnter();
   scenepush::registerEmitter();
+  logPsramWater("enter");
 }
 
 void EpubReaderActivity::onExit() {
   scenepush::unregisterEmitter();
+  logPsramWater("exit");
   ReaderActivity::onExit();
 }
 

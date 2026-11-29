@@ -40,6 +40,7 @@ constexpr uint8_t kWpRxStageFilter = 3;
 constexpr uint8_t kWpRxStageRowCount = 4;
 constexpr uint8_t kWpRxStageIndex = 5;
 constexpr uint8_t kWpRxStageRefresh = 6;
+constexpr uint8_t kWpRxStageMemory = 7;  // 000-39b3d: OOM 独立 stage（与 WpStage kWpStageMemory 对齐）
 
 /// 000-39b3a: 会话空闲超时阈值(ms)。放在纯逻辑头以便 host 断言行为向调用。
 /// APK 一轮扫描约 12s，正常整段传输远小于此；15s 覆盖协商+分片、不误杀慢连接，

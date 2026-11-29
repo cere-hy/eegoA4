@@ -43,6 +43,7 @@ const char* stageOf(uint8_t stage) {
     case kWpRxStageRowCount: return "rowcount";
     case kWpRxStageIndex:    return "index";
     case kWpRxStageRefresh:  return "refresh";
+    case kWpRxStageMemory:   return "memory";
     case kWpRxStageHeader:
     default:                 return "header";
   }

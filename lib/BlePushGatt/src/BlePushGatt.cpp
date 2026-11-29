@@ -21,6 +21,7 @@
 #include <esp_heap_caps.h>     // heap_caps_get_largest_free_block (stop heap probe)
 #include <Arduino.h>           // ESP.getFreeHeap / millis (diag + heap probe)
 #include <nvs_flash.h>         // nvs_open / nvs_entry_find / nvs_erase_key (PANIC cache clear)
+#include <WallpaperReceiverApi.h>  // 000-39b3d 改动1: 断链立即 abort 壁纸会话（inSession/rxAbort）
 
 #include <cstdarg>
 #include <cstdio>
@@ -97,6 +98,13 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     g_bleReceiving.store(false, std::memory_order_release);  // never leave the flag stuck at 1
     s_statusSubscribed.store(false, std::memory_order_release);  // B4′: CCCD dies with the link
     log("disconnected reason=%d", reason);
+    // 000-39b3d 改动1: 链路已断，继续等 DATA 无意义。立即 abort 壁纸会话，
+    // 清 busy/inSession + 删 .part，避免断链后立即重连撞 code=3（判据 9 实测 5.16s 窗口）。
+    // 15s idle 超时保留作为兜底：覆盖「连接还在但对端卡死」的场景。
+    if (wallpaper_rx::g_rx.inSession) {
+      wallpaper_rx::rxAbort();
+      log("WALLPAPER_RX aborted: peer disconnect");
+    }
     // Re-arm the always-on advertisement after the link drops.
     startAdvertising();
   }

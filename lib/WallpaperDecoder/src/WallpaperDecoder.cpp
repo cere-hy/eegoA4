@@ -12,6 +12,7 @@
 
 #include <InflateStream.h>
 #include <Logging.h>
+#include <esp_heap_caps.h>  // 000-39b3d 改动2/3: 显式 PSRAM 分配 + OOM 时查可用量
 
 #include <cstdlib>
 #include <cstring>
@@ -109,12 +110,21 @@ size_t fillCallback(void* vctx, const uint8_t** data) {
 DecodeResult decodeWallpaper(HalFile& file, StripSink sink, void* sinkCtx) {
   DecodeResult result{kWpUnusable, kWpStageHeader, 0, {}, {}, {}};
 
-  // 000-39b3c: 18.9KB 大缓冲一次性从堆取，栈帧降到 ~百字节。OOM 时按 unusable 停手。
-  DecodeScratch* sc = static_cast<DecodeScratch*>(std::malloc(sizeof(DecodeScratch)));
+  // 000-39b3c: 18.9KB 大缓冲一次性从堆取，栈帧降到 ~百字节。
+  // 000-39b3d 改动2: 显式 PSRAM —— 判据 8 实证 std::malloc(19005) 落 PSRAM
+  //   （sdkconfig.h:888 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096），把隐式依赖变代码契约。
+  //   失败不 fallback 内部 RAM：失败路径唯一，内存紧张时行为可预测。
+  // 000-39b3d 改动3: OOM 独立 stage=memory，不再与 header 门禁混同，日志带 need/maxalloc/psram_free。
+  DecodeScratch* sc = static_cast<DecodeScratch*>(
+      heap_caps_malloc(sizeof(DecodeScratch), MALLOC_CAP_SPIRAM));
   if (!sc) {
-    LOG_ERR("WALL", "WALLPAPER decode scratch OOM (%u bytes)",
-            static_cast<unsigned>(sizeof(DecodeScratch)));
-    result.stage = kWpStageHeader;
+    const size_t need = sizeof(DecodeScratch);
+    const size_t maxalloc = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    const size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    LOG_ERR("WALL", "WALLPAPER_ERR code=%u stage=memory need=%u maxalloc=%u psram_free=%u",
+            static_cast<unsigned>(kWpUnusable), static_cast<unsigned>(need),
+            static_cast<unsigned>(maxalloc), static_cast<unsigned>(psram_free));
+    result.stage = kWpStageMemory;
     return result;
   }
   ScratchGuard guard(sc);
