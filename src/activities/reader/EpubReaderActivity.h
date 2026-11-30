@@ -62,6 +62,10 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmPage = -1;
   int idlePrewarmOffset = 0;
   unsigned long lastRenderCompleteMs = 0;
+  // 000-41a: a page-turn request timestamp used only by the [PAGE] turn wait
+  // diagnostic. Set when a manual turn is accepted; consumed once at the next
+  // completed render. Zero means no turn is pending measurement.
+  unsigned long lastTurnRequestMs = 0;
   bool recentsEntryRemoved = false;
   bool pendingReadFolderMove = false;
 

@@ -223,18 +223,17 @@ bool DictionaryDefinitionActivity::reserveLines(Definition& next, const size_t c
 }
 
 int DictionaryDefinitionActivity::definitionFontId() const {
-  // Interaction/legibility batch: full-screen definition text is one step
-  // larger than the reader body (16pt), decoupled from SETTINGS.fontPointSize
-  // so the body (and its per-page line count / pagination) is untouched.
-  // ReaderFontSizes guarantees BUILTIN_READER_POINT_SIZES is non-empty.
-  constexpr uint8_t kDefinitionPt = 16;
+  // 000-41c D-2: definition/AI page text inherits the CURRENT reader body font
+  // and point size instead of a fixed 16pt step-up. z52 requires the definition
+  // page to track body size across the min/max settings; `base` is precisely the
+  // reader font at SETTINGS.fontPointSize, so returning it follows the same
+  // resolution chain the body uses (no extra variant lookup, no coefficient).
+  // 000-41c D-0 (read-only self-check): log the effective bodyPt/fontId so a
+  // real-device run can correlate glyph-source splits with the active face.
   const int base = SETTINGS.getReaderFontId();
   const uint8_t bodyPt = SETTINGS.fontPointSize;
-  if (bodyPt == kDefinitionPt) return base;  // already at target — no variant needed
-  const float scale = static_cast<float>(kDefinitionPt) / static_cast<float>(bodyPt);
-  const int variant = renderer.resolveFontVariant(base, scale);
-  if (variant != 0 && renderer.ensureFontLoaded(variant)) return variant;
-  return base;  // no 16pt variant available — keep the reader font, never tofu
+  LOG_INF("41C", "def-font inherit: bodyPt=%u fontId=%d", static_cast<unsigned>(bodyPt), base);
+  return base;
 }
 
 bool DictionaryDefinitionActivity::prepareFont(std::string& definition, const int fontId) {

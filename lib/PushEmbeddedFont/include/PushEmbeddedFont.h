@@ -67,6 +67,28 @@ struct FallbackContext {
   uint32_t missingCps[kMissingCacheCap]{};  // confirmed-absent codepoints
   uint16_t missingCount = 0;
 
+  // 000-40d: settings-write generation signal. Bumped by setSdFallback() on
+  // every reader family/size change (the settings-write path's convergence
+  // point). The draw path compares lazily at secondary()/advanceOnly() entry —
+  // NO check in the generic GfxRenderer draw loop — and clears the confirmed-
+  // absent cache once when it sees a newer generation. This is the lost
+  // invalidation signal behind "same glyph constant, cross-glyph source split"
+  // that vanishes after a restart (fresh contexts start at generation 0).
+  uint32_t generation = 0;
+  uint32_t observedGeneration = 0;
+
+  // Called from the settings-write path (setSdFallback). Invalidation is a
+  // one-integer bump; no chain rebuild happens here (lazy).
+  void invalidate() { ++generation; }
+  // Called at chain acquisition (secondary/advanceOnly entry). True exactly
+  // once per generation change, when the absent cache is dropped.
+  bool refreshIfStale() {
+    if (observedGeneration == generation) return false;
+    observedGeneration = generation;
+    resetMissing();
+    return true;
+  }
+
   // True if `cp` was previously confirmed absent by tier ④.
   bool isMissing(uint32_t cp) const {
     for (uint16_t i = 0; i < missingCount; ++i)

@@ -54,6 +54,12 @@ inline uint8_t cov1bit(uint8_t a) { return a < 128 ? 0 : 1; }
 bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   FallbackContext* c = static_cast<FallbackContext*>(ctx);
 
+  // 000-40d: lazy chain invalidation. The settings-write path bumps generation
+  // via setSdFallback(); drop the confirmed-absent set on first acquisition
+  // after a change. No check in the generic draw loop — only here at chain
+  // entry, so a font switch re-resolves glyphs that a stale cache had parked.
+  if (c) c->refreshIfStale();
+
   // S3cPF5: confirmed-absent short circuit. A codepoint that already reached
   // tier ④ is known to have NO source; re-running builtin/PIF1/SD rasterising
   // on every occurrence (and every page) was the super-linear built-in cost.
@@ -149,6 +155,10 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
 // Advance-only query. Mirrors secondary()'s tier order but touches NO bitmap.
 bool advanceOnly(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font, uint16_t& adv12_4) {
   FallbackContext* c = static_cast<FallbackContext*>(ctx);
+  // 000-40d: measure path must observe the same generation as the draw path,
+  // else a stale absent set could hand back a cached advance after a font
+  // switch. Same lazy one-time drop, no generic draw-loop check.
+  if (c) c->refreshIfStale();
   // S3cPF5: measure path must honour the same confirmed-absent set as the draw
   // path, otherwise every measure pass re-runs builtin/PIF1/SD advance lookups
   // for a glyph the draw pass already proved absent. Note: a glyph can have an
@@ -206,6 +216,12 @@ void installGlobalFallback(EpdFontData& data) {
 }
 
 void setSdFallback(FallbackContext& ctx, TtfEpdFont* font) {
+  // 000-40d: settings-write signal. ensurePushFont() calls this on EVERY
+  // reader entry AND on family/size changes; bump generation unconditionally
+  // so the draw path lazily re-resolves absent glyphs after a font switch —
+  // even when the SD pointer is unchanged (same family, size-only rebuild).
+  // The pointer check below stays for the immediate tier-③ reset.
+  ctx.invalidate();
   // S3cPF5: the tier-③ source changed (font loaded/removed). Glyphs previously
   // confirmed absent may now be supplied by the new SD font — invalidate.
   if (ctx.sdFont != font) ctx.resetMissing();

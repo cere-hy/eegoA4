@@ -1667,6 +1667,9 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   if (!section) return false;
+  // 000-41a: stamp every accepted manual turn so the completed render can log
+  // how long the user waited (input → page on screen). Not a behaviour change.
+  lastTurnRequestMs = millis();
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
   {
@@ -2187,6 +2190,13 @@ void EpubReaderActivity::renderBook() {
     renderContents(std::move(p), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
     lastRenderCompleteMs = millis();
+    // 000-41a: input→screen wait for the last accepted manual turn. Consumed
+    // once so a stationary page never re-logs it; the真机判据 reads the max
+    // across 20 rapid turns.
+    if (lastTurnRequestMs != 0 && lastRenderCompleteMs >= lastTurnRequestMs) {
+      LOG_INF("PAGE", "turn wait=%lums", lastRenderCompleteMs - lastTurnRequestMs);
+      lastTurnRequestMs = 0;
+    }
     markPageRendered();
   }
 
