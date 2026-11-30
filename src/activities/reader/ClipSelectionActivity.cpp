@@ -16,6 +16,7 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
 #include "clippings/SelectionGeometry.h"
@@ -1032,6 +1033,11 @@ Rect ClipSelectionActivity::cardRect() const {
   safe.height = bottomEdge - safe.y;
 
   const int font = uiScaleSpec().smallFontId;
+  // 000-40c1: definition text is measured with the builtin UI face directly —
+  // same expression/value as drawDefinitionCard's defFont (40a-A3: measure and
+  // draw must share one font). 0 means the builtin UI variant was not built.
+  const int builtinUi = sdFontSystem.builtinUiFontId(1);  // 10pt slot
+  const int defFont = (builtinUi != 0) ? builtinUi : uiScaleSpec().smallFontId;
   const int labelWidth = renderer.getTextWidth(font, tr(STR_LOOKUP));
   const int padding = metrics.menuSpacing;
   const int count = 2;  // same width budget as the legacy two-button bar
@@ -1049,7 +1055,9 @@ Rect ClipSelectionActivity::cardRect() const {
   // The text column is card.width - 3*padding - CARD_AI_VIS_W (drawDefinitionCard),
   // so the content term carries 3*padding to keep a one-line def unwrapped.
   const std::string flat = flatDefinition();
-  const int naturalW = flat.empty() ? 0 : renderer.getTextWidth(font, flat.c_str());
+  // 000-40c1: measure the definition with defFont (same face drawDefinitionCard
+  // draws with), so natural width and the rendered glyphs stay in sync.
+  const int naturalW = flat.empty() ? 0 : renderer.getTextWidth(defFont, flat.c_str());
   const int contentW = naturalW + padding * 3 + CARD_AI_VIS_W;
   const int baselineW = legacyWidth + std::max(0, CARD_AI_VIS_W - oldAiBtnW);
   const int width = std::min(safe.width, std::max(baselineW, contentW));
@@ -1257,6 +1265,13 @@ void ClipSelectionActivity::drawDefinitionCard() const {
   const Rect card = cardRect();
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int font = uiScaleSpec().smallFontId;
+  // 000-40c1: definition text draws with the builtin UI face directly. It covers
+  // the whole definition string (30/31 codepoints in cmap, remainder via PIF1
+  // secondary), so the string-level resolveChain stops hijacking the line to an
+  // SD cpfont that claims IPA/Spacing-Modifier coverage but cannot rasterize it.
+  // Same expression as cardRect's defFont; 0 falls back to the status quo.
+  const int builtinUi = sdFontSystem.builtinUiFontId(1);  // 10pt slot
+  const int defFont = (builtinUi != 0) ? builtinUi : uiScaleSpec().smallFontId;
   const int lineH = renderer.getLineHeight(font);
   const int padding = metrics.menuSpacing;
 
@@ -1306,11 +1321,11 @@ void ClipSelectionActivity::drawDefinitionCard() const {
         // 000-40a A-3: same helper cardRect() measures with, so width and
         // wrapping can never see different strings.
         const std::string flat = flatDefinition();
-        const auto lines = renderer.wrappedText(font, flat.c_str(), textW, CARD_MAX_DEF_LINES, EpdFontFamily::REGULAR);
+        const auto lines = renderer.wrappedText(defFont, flat.c_str(), textW, CARD_MAX_DEF_LINES, EpdFontFamily::REGULAR);
         int y = textY + lineH;
         for (const auto& line : lines) {
           if (y + lineH > card.y + card.height) break;
-          renderer.drawText(font, textX, y, line.c_str(), true, EpdFontFamily::REGULAR);
+          renderer.drawText(defFont, textX, y, line.c_str(), true, EpdFontFamily::REGULAR);
           y += lineH;
         }
       } else {

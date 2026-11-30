@@ -52,6 +52,9 @@ class SdCardFontSystem {
   /// Renderer font id of the loaded PUSH font (0 = not loaded yet).
   int pushFontId() const { return pushFontId_; }
 
+  // 000-40c1: builtin UI fallback font id for a given size slot (0 = not built).
+  int builtinUiFontId(size_t idx) const { return idx < 3 ? builtinUiIds_[idx] : 0; }
+
   /// S3c+: Built-in (Fast) reuses the SAME resident embedded face as PUSH, so
   /// there is one handler chain and no second face. The fast id equals the push
   /// id; kept as a separate accessor for intent clarity at call sites.
