@@ -295,7 +295,9 @@ class BaseTheme {
                               const std::function<UIIcon(int index)>& rowIcon) const;
   static void drawSelectionHandle(const GfxRenderer& renderer, Rect rect, bool left);
   static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, int count = 3, int firstAction = 0);
-  virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
+  // present=false draws into the framebuffer only; the caller owns the next screen commit
+  // (41g-1: build popups must not trigger their own refresh).
+  virtual Rect drawPopup(const GfxRenderer& renderer, const char* message, bool present = true) const;
   virtual void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const;
   static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,
                             std::string title, const int paddingBottom = 0, const int textYOffset = 0,

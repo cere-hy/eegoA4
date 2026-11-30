@@ -412,10 +412,19 @@ void CrossPointSettings::clearSdFontFamily() {
 }
 
 int CrossPointSettings::getReaderFontId() const {
+  // Every caller (reader, dictionary cards, preview, details) resolves the body
+  // font at SETTINGS.fontPointSize; the chain itself lives in the pt-parameterised
+  // overload so the definition page can ask for a different size (000-49x 41c-6).
+  return getReaderFontIdForPointSize(fontPointSize);
+}
+
+int CrossPointSettings::getReaderFontIdForPointSize(const uint8_t requestedPt) const {
   // S3c+: Built-in (Fast) selects the shared embedded face. Decided by
   // fontFamily, INDEPENDENT of sdFontFamilyName (which is retained only as the
   // tier③ SD fallback hint per裁定第2项). Checked first so a retained
   // sdFontFamilyName never pulls FAST back onto the SD path.
+  // This face is one resident instance rebuilt only on point-size change, so it
+  // ignores requestedPt by design: there is no second FAST size to switch to.
   if (fontFamily == BUILTIN_FAST && fastFontIdResolver) {
     const int id = fastFontIdResolver(fastFontResolverCtx);
     if (id != 0) return id;
@@ -424,7 +433,7 @@ int CrossPointSettings::getReaderFontId() const {
 
   // Check SD card font first
   if (sdFontFamilyName[0] != '\0' && sdFontIdResolver) {
-    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, fontPointSize);
+    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, requestedPt);
     if (id != 0) return id;
     // Fall through to built-in if SD font not found
   }
@@ -433,8 +442,9 @@ int CrossPointSettings::getReaderFontId() const {
   // carried over from an SD family may not be one of them. ensureLoaded()
   // normally persists the snap; snap again here (without allocating — this runs
   // in the page render loop) so rendering is correct even before it has run.
-  const uint8_t pt =
-      snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES), fontPointSize);
+  // Snapping also caps the built-in range at 18pt (the largest compiled size).
+  const uint8_t pt = snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES),
+                                            requestedPt);
   switch (pt) {
     case 12:
       return NOTOSANS_12_FONT_ID;

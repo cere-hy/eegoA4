@@ -223,17 +223,19 @@ bool DictionaryDefinitionActivity::reserveLines(Definition& next, const size_t c
 }
 
 int DictionaryDefinitionActivity::definitionFontId() const {
-  // 000-41c D-2: definition/AI page text inherits the CURRENT reader body font
-  // and point size instead of a fixed 16pt step-up. z52 requires the definition
-  // page to track body size across the min/max settings; `base` is precisely the
-  // reader font at SETTINGS.fontPointSize, so returning it follows the same
-  // resolution chain the body uses (no extra variant lookup, no coefficient).
-  // 000-41c D-0 (read-only self-check): log the effective bodyPt/fontId so a
-  // real-device run can correlate glyph-source splits with the active face.
-  const int base = SETTINGS.getReaderFontId();
+  // 000-49x 41c-6: the definition page reads one step larger than the body. The
+  // fontgray build shipped a 16pt definition page against a 14pt body; 000-41c
+  // D-2 switched it to "follow the body exactly", which threw that step away.
+  // kDefinitionPtBonus is the one place the step size is defined.
+  //
+  // Built-in sizes snap into {12,14,16,18}, so the step is capped at 18pt for the
+  // built-in family; SD/vector families take the raw pt (D-4c). The FAST face is a
+  // single resident instance and therefore keeps the body size (logged below).
   const uint8_t bodyPt = SETTINGS.fontPointSize;
-  LOG_INF("41C", "def-font inherit: bodyPt=%u fontId=%d", static_cast<unsigned>(bodyPt), base);
-  return base;
+  const int target = static_cast<int>(bodyPt) + kDefinitionPtBonus;
+  const int fontId = SETTINGS.getReaderFontIdForPointSize(static_cast<uint8_t>(std::min(target, 254)));
+  LOG_INF("41C", "def-font step: bodyPt=%u targetPt=%d fontId=%d", static_cast<unsigned>(bodyPt), target, fontId);
+  return fontId;
 }
 
 bool DictionaryDefinitionActivity::prepareFont(std::string& definition, const int fontId) {

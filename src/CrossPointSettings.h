@@ -478,6 +478,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     return (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) ? 10 : PowerButtonInput::LONG_PRESS_MS;
   }
   int getReaderFontId() const;
+  // Same resolution chain as getReaderFontId(), but for an explicit point size
+  // instead of SETTINGS.fontPointSize. Used by the definition page (000-49x 41c-6:
+  // body point size + kDefinitionPtBonus). Built-in sizes snap into
+  // BUILTIN_READER_POINT_SIZES (so the step never exceeds 18pt); the FAST face is
+  // a single resident instance and ignores pt; SD/vector families take the raw pt.
+  int getReaderFontIdForPointSize(uint8_t pt) const;
 
   // Drop the SD font selection and fall back to the built-in family. The reader
   // point size comes back into BUILTIN_READER_POINT_SIZES with it, since that is

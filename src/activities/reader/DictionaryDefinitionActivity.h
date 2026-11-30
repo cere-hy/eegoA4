@@ -95,11 +95,14 @@ class DictionaryDefinitionActivity final : public Activity {
   bool layoutHtmlPages(Definition& next);
   bool wrapText(Definition& next);
   bool prepareFont(std::string& definition, int fontId);
-  // Full-screen definition pages render one step above the reader body (16pt
-  // vs 14pt default) without touching the shared reader font setting. Resolves
-  // a 16pt variant of the active reader font through the renderer's variant
-  // provider (built-in Noto 14->16 and vector TTF at any size both supported);
-  // falls back to the base id if no variant is available.
+  // 000-49x 41c-6: definition pages render this many points above the reader body
+  // (the fontgray build shipped 16pt against a 14pt body). Single source of truth.
+  static constexpr int kDefinitionPtBonus = 2;
+  // Full-screen definition pages render one step above the reader body
+  // (body + kDefinitionPtBonus) without touching the shared reader font setting.
+  // Built-in sizes snap into {12,14,16,18}, so the built-in family caps at 18pt;
+  // SD/vector families take the raw pt; the FAST face is single-size and keeps
+  // the body size.
   int definitionFontId() const;
   bool reserveLines(Definition& next, size_t count);
   int measureSpan(int fontId, const char* text, size_t len, EpdFontFamily::Style family = EpdFontFamily::REGULAR) const;

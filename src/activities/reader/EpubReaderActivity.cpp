@@ -514,7 +514,8 @@ bool EpubReaderActivity::buildTickHeapGate() {
 
 void EpubReaderActivity::showBuildPopup(GfxRenderer& renderer, int& pagesUntilFullRefresh) {
   if (!buildPopupPending || !renderer.hasFrameBuffer()) return;
-  GUI.drawPopup(renderer, tr(STR_INDEXING));
+  // 41g-1: draw only — an incremental build must not push its own screen update.
+  GUI.drawPopup(renderer, tr(STR_INDEXING), /*present=*/false);
   pagesUntilFullRefresh = 1;
   buildPopupPending = false;
 }
@@ -618,6 +619,88 @@ void EpubReaderActivity::idlePrewarmTick() {
   }
 }
 
+// 000-49x 41e-1: build the NEXT spine's section cache while the reader sits idle,
+// so crossing into it shows the page instead of spending 1.3-1.5 s laying it out.
+//
+// Why not Section::createSectionFile(): that runs the whole section in one blocking
+// call. Instead this drives the same incremental build the on-demand path uses
+// (startBuild + buildSomeMore), two pages per loop frame, with the existing
+// button-yield hook — no new task, no new scheduler, no cache-format change. If it
+// is abandoned mid-build, Section's destructor suspends it as a partial file, which
+// the normal open path already knows how to resume.
+void EpubReaderActivity::prebuildNextSpineTick() {
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return;
+  if (!epub || !section || section->isBuilding() || section->isPartial()) return;
+  if (overlay != Overlay::None) return;
+  if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return;
+
+  // A prebuild for a spine we are no longer heading into is stale: drop it.
+  if (prebuildSection && prebuildSpineIndex != currentSpineIndex + 1) {
+    prebuildSection->abandonBuild();
+    prebuildSection.reset();
+    prebuildSpineIndex = -1;
+  }
+
+  if (!prebuildSection) {
+    const int next = currentSpineIndex + 1;
+    if (next >= epub->getSpineItemsCount()) return;
+    const std::string cachePath = epub->getCachePath() + "/sections/" + std::to_string(next) + ".bin";
+    if (Storage.exists(cachePath.c_str())) return;  // already built: nothing to do
+    // Settle first: the page just rendered must not be blocked behind a build step.
+    if (lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < PREBUILD_IDLE_DELAY_MS) return;
+    if (ESP.getFreeHeap() < BACKGROUND_BUILD_MIN_FREE_HEAP ||
+        ESP.getMaxAllocHeap() < BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+      return;
+    }
+    auto nextSection = std::unique_ptr<Section>(new (std::nothrow) Section(epub, next, renderer));
+    if (!nextSection) return;
+    if (!nextSection->startBuild(readerRenderSpecForCurrentBook(buildViewportWidth, buildViewportHeight))) {
+      LOG_ERR("ERS", "[PREBUILD] spine %d failed to start", next);
+      return;
+    }
+    prebuildSection = std::move(nextSection);
+    prebuildSpineIndex = next;
+    prebuildStartMs = millis();
+    prebuildProgressMs = prebuildStartMs;
+    prebuildLastPageCount = 0;
+    LOG_DBG("ERS", "[PREBUILD] start spine %d", next);
+    return;
+  }
+
+  const uint32_t loansBefore = renderer.frameBufferLoanCount();
+  const bool ok = prebuildSection->buildSomeMore(BACKGROUND_BUILD_PAGES_PER_TICK, &buttonContactClosed);
+  if (renderer.frameBufferLoanCount() != loansBefore) {
+    // An image probe lent the framebuffer; the shown page must be repainted over it.
+    pageBufferStale = true;
+    requestUpdate();
+  }
+  if (!ok) {
+    LOG_ERR("ERS", "[PREBUILD] spine %d failed, abandoned", prebuildSpineIndex);
+    prebuildSection->abandonBuild();
+    prebuildSection.reset();
+    prebuildSpineIndex = -1;
+    return;
+  }
+  if (prebuildSection->pageCount != prebuildLastPageCount) {
+    prebuildLastPageCount = prebuildSection->pageCount;
+    prebuildProgressMs = millis();
+  }
+  if (prebuildSection->isBuildComplete()) {
+    LOG_DBG("ERS", "[PREBUILD] spine %d done in %lums, %u pages", prebuildSpineIndex,
+            millis() - prebuildStartMs, static_cast<unsigned>(prebuildSection->pageCount));
+    prebuildSection.reset();
+    prebuildSpineIndex = -1;
+    return;
+  }
+  if (millis() - prebuildProgressMs > PREBUILD_STALL_MS) {
+    LOG_ERR("ERS", "[PREBUILD] spine %d stalled, abandoned", prebuildSpineIndex);
+    prebuildSection->abandonBuild();
+    prebuildSection.reset();
+    prebuildSpineIndex = -1;
+  }
+}
+
 namespace {
 void cardIndexYield(void*) { delay(1); }
 }  // namespace
@@ -626,6 +709,7 @@ void cardIndexYield(void*) { delay(1); }
 // RPD1 dict.bin once and reuses it for the activity lifetime. This runs in the
 // selection activity's loop() (no render lock), mirroring WordSelect. A genuine
 // miss returns false → the card shows "未找到该词"; never a crash.
+
 bool EpubReaderActivity::lookupForCard(const char* word, std::string& definitionOut, std::string& headwordOut) {
   if (!cardDictionaryAttempted) {
     cardDictionaryAttempted = true;
@@ -1299,6 +1383,9 @@ void EpubReaderActivity::loop() {
     // Nothing to act on in this frame: build more of the chapter or prewarm ahead.
     if (!backgroundBuildTick()) {
       idlePrewarmTick();
+      // 41e-1: with the current section finished and the frame idle, lay out the next
+      // spine a couple of pages at a time so crossing into it is cheap.
+      prebuildNextSpineTick();
     }
     return;
   }
@@ -1929,6 +2016,13 @@ void EpubReaderActivity::renderBook() {
 
   if (!section) {
     idlePrewarmOffset = 0;
+    // 41e-1: if the reader crossed into the spine we were prebuilding, stop the idle
+    // build first. Section's destructor suspends it as a partial file; loadSectionFile
+    // below then resumes from those pages instead of discarding them.
+    if (prebuildSection) {
+      prebuildSection.reset();
+      prebuildSpineIndex = -1;
+    }
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
     section = std::unique_ptr<Section>(new Section(epub, currentSpineIndex, renderer));
@@ -1996,8 +2090,8 @@ void EpubReaderActivity::renderBook() {
                                              target > BUILD_POPUP_PAGE_THRESHOLD);
           }
           if (showPopup) {
-            GUI.drawPopup(renderer, tr(STR_INDEXING));
-            pagesUntilFullRefresh = 1;
+            // 41g-1: cross-spine popup is informational only — no forced HALF refresh, no own commit.
+            GUI.drawPopup(renderer, tr(STR_INDEXING), /*present=*/false);
           }
           buildPopupPending = !showPopup;
           // Section (re)builds are the heap-hungriest path (per-word
@@ -2098,8 +2192,8 @@ void EpubReaderActivity::renderBook() {
     return;
   }
   if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-    GUI.drawPopup(renderer, tr(STR_INDEXING));
-    pagesUntilFullRefresh = 1;
+    // 41g-1: popup is informational only — no forced HALF refresh, no own commit.
+    GUI.drawPopup(renderer, tr(STR_INDEXING), /*present=*/false);
   }
   while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
     if (!section->isBuilding() && !section->startBuild(renderSpec)) {

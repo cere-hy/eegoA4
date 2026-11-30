@@ -62,6 +62,15 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmPage = -1;
   int idlePrewarmOffset = 0;
   unsigned long lastRenderCompleteMs = 0;
+  // 000-49x 41e-1: idle prebuild of the NEXT spine's section cache. One spine only —
+  // it starts when the current section is finished and idle, builds a couple of pages
+  // per loop tick through the existing background-build yield path, then stops. Any
+  // input, build, overlay or heap squeeze cancels it; nothing is retried.
+  std::unique_ptr<Section> prebuildSection = nullptr;
+  int prebuildSpineIndex = -1;
+  unsigned long prebuildStartMs = 0;
+  unsigned long prebuildProgressMs = 0;
+  uint16_t prebuildLastPageCount = 0;
   // 000-41a: a page-turn request timestamp used only by the [PAGE] turn wait
   // diagnostic. Set when a manual turn is accepted; consumed once at the next
   // completed render. Zero means no turn is pending measurement.
@@ -157,6 +166,15 @@ class EpubReaderActivity final : public ReaderActivity {
   // Returns true if a repaint was requested (caller should skip idle prewarm for this frame).
   bool backgroundBuildTick();
   void idlePrewarmTick();
+  // 000-49x 41e-1: one bounded step of the next spine's section build, on the same
+  // frame-yield path as backgroundBuildTick (no new scheduler). Gated on: current
+  // section complete + not building, no overlay, no button/turn pending, heap above
+  // the background-build floor, and a post-render settle delay before the first step.
+  // Builds only spine currentSpineIndex+1, only when its sections/(n+1).bin is absent,
+  // and never chains to n+2. 3 s without a new page abandons it.
+  void prebuildNextSpineTick();
+  static constexpr uint32_t PREBUILD_IDLE_DELAY_MS = 600;
+  static constexpr uint32_t PREBUILD_STALL_MS = 3000;
   bool anyButtonPressed() const;
   // A background build failed in this spine. The error would likely recur, so from then on the
   // spine is built only as far as the reader goes; pages from earlier build steps stay readable.

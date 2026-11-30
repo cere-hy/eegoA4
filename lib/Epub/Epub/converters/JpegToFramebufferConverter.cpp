@@ -6,6 +6,7 @@
 #include <JPEGDEC.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <esp_heap_caps.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -103,6 +104,47 @@ int32_t jpegSeek(JPEGFILE* pFile, int32_t pos) {
 // Heap-allocate on demand so memory is only used during active decode.
 constexpr size_t JPEG_DECODER_APPROX_SIZE = 20 * 1024;
 constexpr size_t MIN_FREE_HEAP_FOR_JPEG = JPEG_DECODER_APPROX_SIZE + 16 * 1024;
+
+// 000-49x 41d-1: the decoder's ~17 KB of internal buffers live inside the JPEGDEC
+// object itself. Place it in PSRAM first (MBs free on this board) so a large image
+// mid-build no longer needs a 20 KB contiguous main-heap block; fall back to the
+// main heap only when PSRAM cannot serve it. Same pattern as the A4 driver's
+// allocateGrayBuffer() (heap_caps_malloc(SPIRAM) → malloc(fallback)).
+class JpegDecoderHolder {
+ public:
+  JpegDecoderHolder() {
+    storage_ = heap_caps_malloc(sizeof(JPEGDEC), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    fromPsram_ = storage_ != nullptr;
+    if (!storage_) storage_ = malloc(sizeof(JPEGDEC));
+    if (storage_) decoder_ = new (storage_) JPEGDEC();
+  }
+  ~JpegDecoderHolder() {
+    if (decoder_) decoder_->~JPEGDEC();  // object was placement-new'd; destroy in place
+    if (storage_) {
+      if (fromPsram_) {
+        heap_caps_free(storage_);
+      } else {
+        free(storage_);
+      }
+    }
+  }
+  JpegDecoderHolder(const JpegDecoderHolder&) = delete;
+  JpegDecoderHolder& operator=(const JpegDecoderHolder&) = delete;
+
+  JPEGDEC* get() const { return decoder_; }
+  bool inPsram() const { return fromPsram_; }
+
+ private:
+  void* storage_{nullptr};
+  JPEGDEC* decoder_{nullptr};
+  bool fromPsram_{false};
+};
+
+// PSRAM can hold the decoder; the main heap is only consulted on the fallback path.
+inline bool jpegDecoderRoomIsSufficient() {
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= sizeof(JPEGDEC)) return true;
+  return ESP.getFreeHeap() >= MIN_FREE_HEAP_FOR_JPEG;
+}
 
 // Choose JPEGDEC's built-in scale factor for coarse downscaling.
 // Returns the scale denominator (1, 2, 4, or 8) and sets jpegScaleOption.
@@ -367,13 +409,13 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 }  // namespace
 
 bool JpegToFramebufferConverter::getDimensionsStatic(const std::string& imagePath, ImageDimensions& out) {
-  size_t freeHeap = ESP.getFreeHeap();
-  if (freeHeap < MIN_FREE_HEAP_FOR_JPEG) {
-    LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", freeHeap, MIN_FREE_HEAP_FOR_JPEG);
+  if (!jpegDecoderRoomIsSufficient()) {
+    LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", ESP.getFreeHeap(), MIN_FREE_HEAP_FOR_JPEG);
     return false;
   }
 
-  std::unique_ptr<JPEGDEC> jpeg(new (std::nothrow) JPEGDEC());
+  JpegDecoderHolder holder;
+  JPEGDEC* const jpeg = holder.get();
   if (!jpeg) {
     LOG_ERR("JPG", "Failed to allocate JPEG decoder for dimensions");
     return false;
@@ -405,13 +447,13 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
   cacheWritten = false;
   LOG_DBG("JPG", "Decoding JPEG: %s", imagePath.c_str());
 
-  size_t freeHeap = ESP.getFreeHeap();
-  if (freeHeap < MIN_FREE_HEAP_FOR_JPEG) {
-    LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", freeHeap, MIN_FREE_HEAP_FOR_JPEG);
+  if (!jpegDecoderRoomIsSufficient()) {
+    LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", ESP.getFreeHeap(), MIN_FREE_HEAP_FOR_JPEG);
     return false;
   }
 
-  std::unique_ptr<JPEGDEC> jpeg(new (std::nothrow) JPEGDEC());
+  JpegDecoderHolder holder;
+  JPEGDEC* const jpeg = holder.get();
   if (!jpeg) {
     LOG_ERR("JPG", "Failed to allocate JPEG decoder");
     return false;
