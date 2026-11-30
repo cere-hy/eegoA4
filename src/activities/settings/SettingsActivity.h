@@ -39,6 +39,7 @@ enum class SettingAction {
   ControlsTouch,
   About,
   UsbDrive,  // pf9k: appended at END (no reorder); USB Drive entry moved here from the removed File Transfer page
+  DebugWave,  // 000-41b-1: A4-only waveform probe row (cycles 0/1/2, never persisted)
 };
 
 struct SettingInfo {

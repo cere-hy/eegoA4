@@ -178,7 +178,15 @@ inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputMan
 // renderer.waitRefreshComplete() and must rebuild the differential baseline
 // before the next page turn (the tiled grayscale cleanup does).
 inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntilFullRefresh, bool async = false) {
-  const auto mode = (pagesUntilFullRefresh <= 1) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
+  auto mode = (pagesUntilFullRefresh <= 1) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
+  // 000-41b-1: debug waveform override. 0 (default) leaves the cadence above
+  // untouched — identical to the baseline path. 1 forces the fast LUT; 2 keeps
+  // the HALF cadence so the A4 driver can substitute its half-frame table.
+  if (HalDisplay::debugWaveMode() == 1) {
+    mode = HalDisplay::FAST_REFRESH;
+  } else if (HalDisplay::debugWaveMode() == 2) {
+    mode = HalDisplay::HALF_REFRESH;
+  }
   if (async) {
     renderer.displayBufferAsync(mode);
   } else {

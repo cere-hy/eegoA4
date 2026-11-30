@@ -1708,6 +1708,9 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       return true;
     }
   }
+  // 000-41a-2: a rejected turn (book start/end) never renders, so drop the
+  // stamp here — otherwise the next accepted turn would report a runaway recv.
+  lastTurnRequestMs = 0;
   return false;
 }
 
@@ -1850,6 +1853,10 @@ bool EpubReaderActivity::skipLoopDelay() {
 void EpubReaderActivity::renderBook() {
   currentPageLinks.clear();
   if (!epub) return;
+  // 000-41a-2: entry stamp for the four-segment turn-latency probe. The gap
+  // lastTurnRequestMs -> here is the "recv + schedule" segment the user feels
+  // as "pressed but nothing happened". Observation only.
+  turnBuildStartMs = millis();
   // A radio start in flight takes ~50 KB while the stack comes up: the page waits for it rather than
   // take the heap beside it (X3: abort() in a page restore at free 22,676 B). About 20 ms, once a visit.
   bleturner::settleStart();
@@ -2190,11 +2197,11 @@ void EpubReaderActivity::renderBook() {
     renderContents(std::move(p), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
     lastRenderCompleteMs = millis();
-    // 000-41a: input→screen wait for the last accepted manual turn. Consumed
-    // once so a stationary page never re-logs it; the真机判据 reads the max
-    // across 20 rapid turns.
+    // 000-41a-2: total for the four segments printed in renderContents(). Consumed
+    // once so a stationary page never re-logs it; the真机判据 reads the per-segment
+    // maxima and medians across 20 rapid turns, not just this total.
     if (lastTurnRequestMs != 0 && lastRenderCompleteMs >= lastTurnRequestMs) {
-      LOG_INF("PAGE", "turn wait=%lums", lastRenderCompleteMs - lastTurnRequestMs);
+      LOG_INF("PAGE", "turn total=%lums", lastRenderCompleteMs - lastTurnRequestMs);
       lastTurnRequestMs = 0;
     }
     markPageRendered();
@@ -2586,6 +2593,23 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // S3c+ [EHP-PROF] report glyph rasterization cost separately from render.
     // Dumps+resets the cumulative counter accrued since the previous page.
     epdFontProfileDump("render");
+  }
+
+  // 000-41a-2: four-segment turn-latency probe. Printed once per completed
+  // page, reading (not consuming) lastTurnRequestMs; markPageRendered() logs
+  // the total and clears it, so the five lines appear exactly once per turn.
+  //   recv  = input accepted -> renderBook entered  (dispatch / schedule lag)
+  //   build = renderBook -> here                    (sync build + page load)
+  //   draw  = prewarm + B/W render                  (glyph rasterisation)
+  //   flush = first display + gray pass + cleanup   (panel drive)
+  // Zero behaviour change: timestamps only.
+  if (lastTurnRequestMs != 0 && turnBuildStartMs >= lastTurnRequestMs) {
+    const auto tFlushEnd = millis();
+    LOG_INF("PAGE", "turn seg=recv ms=%lu",
+            static_cast<unsigned long>(turnBuildStartMs - lastTurnRequestMs));
+    LOG_INF("PAGE", "turn seg=build ms=%lu", static_cast<unsigned long>(t0 - turnBuildStartMs));
+    LOG_INF("PAGE", "turn seg=draw ms=%lu", static_cast<unsigned long>(tBwRender - t0));
+    LOG_INF("PAGE", "turn seg=flush ms=%lu", static_cast<unsigned long>(tFlushEnd - tBwRender));
   }
 }
 

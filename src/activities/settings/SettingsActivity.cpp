@@ -221,6 +221,12 @@ void SettingsActivity::rebuildSettings() {
   }
   addAction(SettingsSection::General, StrId::STR_DISPLAY_REFRESH, SettingAction::DisplayRefresh);
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
+  // 000-41b-1: A4-only waveform probe row. Uses STR_NONE_OPT as a placeholder
+  // id; rebuildRowItems() supplies an English debug label (with the live mode)
+  // because this is a measurement tool, not a user setting. Never persisted.
+  if (BoardConfig::isEegoA4()) {
+    addAction(SettingsSection::General, StrId::STR_NONE_OPT, SettingAction::DebugWave);
+  }
   rebuildRowItems();
 }
 
@@ -249,7 +255,17 @@ void SettingsActivity::rebuildRowItems() {
   rowItems_.reserve(settings.size());
   for (size_t i = 0; i < settings.size(); i++) {
     fui::ListItem item;
-    item.label = I18N.get(settings[i].nameId);
+    if (settings[i].action == SettingAction::DebugWave) {
+      // 000-41b-1: debug-only row — English label with the live mode, so the
+      // tester can see which waveform the next page turn will use. Static
+      // literals (label is a const char*), never a temporary std::string.
+      static const char* const kLabels[] = {"DEBUG waveform: stock", "DEBUG waveform: fast",
+                                            "DEBUG waveform: half-frame"};
+      const uint8_t mode = HalDisplay::debugWaveMode() <= 2 ? HalDisplay::debugWaveMode() : 0;
+      item.label = kLabels[mode];
+    } else {
+      item.label = I18N.get(settings[i].nameId);
+    }
     item.actionValue = static_cast<int16_t>(i);
     rowItems_.push_back(item);
   }
@@ -515,6 +531,16 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: AboutActivity");
         }
         break;
+      case SettingAction::DebugWave: {
+        // 000-41b-1: cycle 0 -> 1 -> 2 -> 0. Runtime only, no SETTINGS write,
+        // so a reboot returns to stock. Relabel in place to show the new mode.
+        uint8_t& mode = HalDisplay::debugWaveMode();
+        mode = static_cast<uint8_t>((mode + 1) % 3);
+        LOG_INF("SET", "debug waveform -> %u (0=stock 1=fast 2=half-frame)", mode);
+        rebuildRowItems();
+        requestUpdate();
+        break;
+      }
       case SettingAction::None:
         // Do nothing
         break;

@@ -1,6 +1,7 @@
 #include "Uc8279cA4Driver.h"
 
 #include <BoardConfig.h>
+#include <FreeInkDisplay.h>  // 000-41b-1: freeink::g_a4WaveMode diagnostic selector
 #include <esp_heap_caps.h>
 
 #include <cstring>
@@ -219,6 +220,12 @@ void Uc8279cA4Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* pre
   if (fast) {
     // Stock's production fast (DU) waveform.
     loadFastLut(bus);
+  } else if (g_a4WaveMode == 2) {
+    // 000-41b-1 diagnostic only: the stock pre-clear table (every phase's frame
+    // count halved). Same 49-byte register format, so the transfer path is
+    // identical — only the drive length changes. Default branch below is the
+    // untouched baseline.
+    loadHalfFullLut(bus);
   } else {
     // HALF is CrossPoint's periodic ghost-cleanup cadence on this target.
     // Treat it as a complete refresh.

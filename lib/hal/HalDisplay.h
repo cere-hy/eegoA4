@@ -35,6 +35,17 @@ class HalDisplay {
     FAST_REFRESH   // Fast refresh using custom LUT
   };
 
+  // 000-41b-1: diagnostic waveform selector, A4 only. The value lives in
+  // freeink::g_a4WaveMode (public FreeInkDisplay.h) so the driver body and the
+  // firmware share one source of truth. Never persisted; reset to 0 on boot.
+  //   0 = stock (HALF cadence, full LUT)   <- default, zero-diff
+  //   1 = force FAST on every page (fast LUT)
+  //   2 = HALF cadence with the stock pre-clear (half-frame) LUT
+  // NOTE: the 42-byte GRAY image LUT cannot drive the 49-byte B/W register
+  // set (different selector semantics); the safe "less flash" probe is the
+  // 49-byte half-frame table, not GRAY.
+  static uint8_t& debugWaveMode() { return freeink::g_a4WaveMode; }
+
   // Pass seamless=true on any path where the panel already shows the
   // content it should after begin() returns (silent reboot's popup,
   // sleep-wake with a restored buffer). Skips the wakeup-gated

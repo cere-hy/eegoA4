@@ -23,6 +23,17 @@ namespace freeink {
 
 class PanelDriver;
 
+// 000-41b-1: diagnostic waveform selector for the EEGO A4 (UC8279C) panel.
+// Plain inline variable — never persisted, reset to 0 each boot, so a default
+// build takes exactly the baseline path.
+//   0 = stock (HALF cadence, full LUT)   <- default
+//   1 = force FAST on every page
+//   2 = HALF cadence with the stock pre-clear (half-frame) LUT
+// It lives here (public header) so both the firmware (HalDisplay / ReaderUtils)
+// and the A4 driver body see one source of truth without including private
+// driver headers.
+inline uint8_t g_a4WaveMode = 0;
+
 class FreeInkDisplay {
  public:
   // Legacy pin arguments are retained for source compatibility. begin() uses

@@ -66,6 +66,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // diagnostic. Set when a manual turn is accepted; consumed once at the next
   // completed render. Zero means no turn is pending measurement.
   unsigned long lastTurnRequestMs = 0;
+  // 000-41a-2: entry stamp of renderBook, used only to split the turn wait into
+  // recv (input -> renderBook) and build (renderBook -> renderContents) segments.
+  // Read-only: no scheduling or buffer behaviour depends on it.
+  unsigned long turnBuildStartMs = 0;
   bool recentsEntryRemoved = false;
   bool pendingReadFolderMove = false;
 
