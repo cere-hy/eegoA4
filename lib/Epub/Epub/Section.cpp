@@ -298,7 +298,7 @@ bool Section::clearCache() const {
     return false;
   }
 
-  LOG_DBG("SCT", "Cache cleared successfully");
+  LOG_DBG("SCT", "Cache cleared successfully: scope=section file=%s", filePath.c_str());
   return true;
 }
 

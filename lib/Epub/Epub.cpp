@@ -30,6 +30,47 @@ Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::mo
   cachePath = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(this->filepath));
 }
 
+namespace {
+
+// E-41e-2 F1 (diagnostic only, zero behaviour change): the two section-cache wipes
+// in this file used to be silent, so "the whole book was re-laid-out" and "three
+// chapters missed" produced identical logs. Count sections/*.bin BEFORE the wipe
+// and name the trigger, so one [BMC] line is enough to tell the two apart.
+int countSectionBins(const std::string& sectionsDir) {
+  HalFile dir = Storage.open(sectionsDir.c_str());
+  if (!dir || !dir.isDirectory()) {
+    if (dir) dir.close();
+    return -1;  // -1: no such directory, i.e. nothing left to wipe
+  }
+  int count = 0;
+  char name[64];
+  for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    const size_t len = entry.getName(name, sizeof(name));
+    if (!entry.isDirectory() && len > 4 && len < sizeof(name) && std::strcmp(name + len - 4, ".bin") == 0) {
+      ++count;
+    }
+    entry.close();
+  }
+  dir.close();
+  return count;
+}
+
+std::string bookIdOf(const std::string& cachePath) {
+  const auto slash = cachePath.find_last_of('/');
+  return slash == std::string::npos ? cachePath : cachePath.substr(slash + 1);
+}
+
+void wipeSectionCaches(const char* reason, const std::string& cachePath) {
+  const std::string sectionsDir = cachePath + "/sections";
+  const std::string bookId = bookIdOf(cachePath);
+  const int chapters = countSectionBins(sectionsDir);
+  LOG_INF("BMC", "wipe(sections) start reason=%s book=%s chapters=%d", reason, bookId.c_str(), chapters);
+  const bool ok = Storage.removeDir(sectionsDir.c_str());
+  LOG_INF("BMC", "wipe(sections) done reason=%s book=%s ok=%d", reason, bookId.c_str(), ok ? 1 : 0);
+}
+
+}  // namespace
+
 bool Epub::findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip) const {
   const auto containerPath = "META-INF/container.xml";
   size_t containerSize;
@@ -542,7 +583,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
             (cssParseResult == CssParser::ParseResult::Partial && cacheStatus != CssParser::CacheStatus::Partial);
         if (cssCacheChanged) {
           // The CSS cache changed, so section caches must use the same rule set.
-          Storage.removeDir((cachePath + "/sections").c_str());
+          wipeSectionCaches("load:css-cache-changed", cachePath);
         }
       }
     }
@@ -649,7 +690,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
     // Parse CSS before reloading book.bin to leave more heap for CSS rule-table growth.
     bookMetadataCache.reset();
     if (parseCssFiles(cssParser->inspectCache()) != CssParser::ParseResult::Error) {
-      Storage.removeDir((cachePath + "/sections").c_str());
+      wipeSectionCaches("index-build:css-reparsed", cachePath);
     }
   }
 
@@ -750,7 +791,7 @@ bool Epub::clearCache() const {
     return false;
   }
 
-  LOG_DBG("EPB", "Cache cleared successfully");
+  LOG_DBG("EPB", "Cache cleared successfully: scope=book book=%s", bookIdOf(cachePath).c_str());
   return true;
 }
 

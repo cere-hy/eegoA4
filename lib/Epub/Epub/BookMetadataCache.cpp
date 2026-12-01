@@ -23,6 +23,13 @@ constexpr size_t BUILD_IO_BUFFER_SIZE = 4096;
 // The render task and the main loop both ask for sizes.
 std::mutex sizeWindowLock;
 
+// E-41e-2 F1: cachePath is "<cacheDir>/epub_<hash of filepath>"; the last
+// component is the only per-book identifier the metadata cache holds.
+std::string bookIdOf(const std::string& cachePath) {
+  const auto slash = cachePath.find_last_of('/');
+  return slash == std::string::npos ? cachePath : cachePath.substr(slash + 1);
+}
+
 // Entry (de)serializers, templated so they run over HalFile and the Buffered*
 // wrappers alike (two instantiations each -- a few hundred bytes of flash, in
 // exchange for the build path streaming at SD speed instead of per-pod).
@@ -467,7 +474,11 @@ bool BookMetadataCache::load() {
   uint8_t version;
   serialization::readPod(bookFile, version);
   if (version != BOOK_CACHE_VERSION) {
-    LOG_DBG("BMC", "Cache version mismatch: expected %d, got %d", BOOK_CACHE_VERSION, version);
+    // E-41e-2 F1: raised from DBG to INF (visible in LOG_LEVEL=1 builds too) and
+    // carries the book id, so a version-driven whole-book rebuild is identifiable
+    // in a log that has no other marker for it.
+    LOG_INF("BMC", "Cache version mismatch: expected %d, got %d book=%s", BOOK_CACHE_VERSION, version,
+            bookIdOf(cachePath).c_str());
     // Explicit close() required: member variable persists beyond function scope
     bookFile.close();
     return false;
