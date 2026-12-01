@@ -2458,7 +2458,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
   const bool needsTextGrayscale = SETTINGS.textAntiAliasing;
-  const bool needsAnyGrayscale = needsTextGrayscale || (pageHasImages && !BoardConfig::isEegoA4());
+  // 000-50x 41d-3: A4 image pages join the grayscale pass (Gray3 overlay), so
+  // the page leaves a valid Gray3 history behind instead of invalidating it via
+  // a B/W commit. Other boards already behaved this way.
+  const bool needsAnyGrayscale = needsTextGrayscale || pageHasImages;
   const bool absoluteImageGrayscale =
       pageHasImages && !gpio.deviceIsX3() &&
       (display.getController() == HalDisplay::Controller::UC8279 || BoardConfig::isPicco()) &&
@@ -2483,7 +2486,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     if (absoluteImageGrayscale || BoardConfig::isEegoA4()) renderStatusBar();
   };
 
-  if (pageHasImagesNeedingDecode) {
+  // 000-50x 41d-3: A4 skips the placeholder flash. Its image page commits as
+  // one Gray3 waveform below; a B/W placeholder commit first would invalidate
+  // the Gray3 history and force a re-base, which is the cost this item removes.
+  if (pageHasImagesNeedingDecode && !BoardConfig::isEegoA4()) {
     page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     renderStatusBar();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -2503,10 +2509,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     }
     LOG_DBG("ERS", "Image page: absolute grayscale waveform");
     pagesUntilFullRefresh = 1;
-  } else if (pageHasImages) {
+  } else if (pageHasImages && !BoardConfig::isEegoA4()) {
     // Image pages use one base refresh before the grayscale pass. FAST leaves
     // the panel receptive to the gray waveform; pending cleanup still honors
     // the scheduled/manual HALF refresh.
+    // 000-50x 41d-3: A4 no longer takes this B/W branch — its image pages fall
+    // through to the grayscale commit below, which keeps the Gray3 history.
     renderer.displayBuffer(cleanImageBasePending ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
     pagesUntilFullRefresh = 1;
   } else if (combinedGrayscaleBase) {
@@ -2515,10 +2523,19 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     ReaderUtils::displayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
   } else if (needsAnyGrayscale) {
     if (pagesUntilFullRefresh <= 1) {
-      // A cleanup refresh settles X3 correctly only when its grayscale
-      // preconditioning waveform runs before the gray planes are written.
-      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
-      renderer.preconditionGrayscale();
+      if (BoardConfig::isEegoA4()) {
+        // 000-50x 41b-8: periodic cleanup as a grayscale full redraw. The
+        // base stays deferred (A4 caps: Combined) and the driver's Gray3
+        // cleanup pair drives every pixel in that one commit — no B/W HALF
+        // round trip, and the Gray3 history survives, so the NEXT page pays a
+        // single differential pass instead of a re-base.
+        renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+      } else {
+        // A cleanup refresh settles X3 correctly only when its grayscale
+        // preconditioning waveform runs before the gray planes are written.
+        renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+        renderer.preconditionGrayscale();
+      }
       pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
     } else if (overlapRefresh) {
       ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, /*async=*/true);
