@@ -9,6 +9,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <Gray3Cleanup.h>  // 000-51x 41b-11: band count / cleanup cadence
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
@@ -631,7 +632,7 @@ void EpubReaderActivity::idlePrewarmTick() {
 void EpubReaderActivity::prebuildNextSpineTick() {
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
-  if (!epub || !section || section->isBuilding() || section->isPartial()) return;
+  if (!epub || !section || section->isBuilding()) return;
   if (overlay != Overlay::None) return;
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return;
 
@@ -2524,28 +2525,58 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   } else if (needsAnyGrayscale) {
     if (pagesUntilFullRefresh <= 1) {
       if (BoardConfig::isEegoA4()) {
-        // 000-50x 41b-8: periodic cleanup as a grayscale full redraw. The
-        // base stays deferred (A4 caps: Combined) and the driver's Gray3
-        // cleanup pair drives every pixel in that one commit — no B/W HALF
-        // round trip, and the Gray3 history survives, so the NEXT page pays a
-        // single differential pass instead of a re-base.
-        renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+        // 000-50x 41b-8 / 000-51x 41b-11 / 41g-3': one grayscale commit owns the
+        // periodic ghost cleanup — no B/W round trip, and the Gray3 history
+        // survives so the NEXT page pays a single differential pass.
+        //
+        // 41g-3': the first page after a book opens did not turn the page, so
+        // there is nothing to clean: it commits as one Gray3 pass over a
+        // full-drive base. When the panel's Gray3 history is stale (coming from
+        // a B/W screen) the driver re-paves the base first — the physical floor,
+        // logged either way.
+        //
+        // 41b-11: a *periodic* cleanup now inverts ONE row band instead of the
+        // whole panel; kIntervalPages page turns sweep all kBandCount bands, so
+        // the cleaned area per window is unchanged while each visible
+        // disturbance shrinks to 1/K of the screen. Explicit cleanup requests
+        // (manual refresh, the build-popup fallback, menu return) still clean
+        // the whole panel — they are not part of the cadence.
+        if (openFramePending) {
+          LOG_DBG("ERS", "[OPEN] gray-%s (base HALF)", renderer.gray3HistoryValid() ? "diff" : "fresh");
+          renderer.setNextCleanupBand(freeink::gray3cleanup::kNoCleanup);
+          renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+        } else if (periodicCleanupPending) {
+          const int band = cleanupBandCursor;
+          cleanupBandCursor = static_cast<uint8_t>((band + 1) % freeink::gray3cleanup::kBandCount);
+          LOG_DBG("ERS", "[CLEAN] band %d/%d rows %d..%d", band + 1, freeink::gray3cleanup::kBandCount,
+                  freeink::gray3cleanup::bandBegin(band, renderer.getDisplayHeight()),
+                  freeink::gray3cleanup::bandEnd(band, renderer.getDisplayHeight()));
+          renderer.setNextCleanupBand(band);
+          renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+        } else {
+          LOG_DBG("ERS", "[CLEAN] full panel");
+          renderer.setNextCleanupBand(freeink::gray3cleanup::kFullPanel);
+          renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+        }
+        periodicCleanupPending = false;
+        pagesUntilFullRefresh = freeink::gray3cleanup::kIntervalPages;
       } else {
         // A cleanup refresh settles X3 correctly only when its grayscale
         // preconditioning waveform runs before the gray planes are written.
         renderer.displayBuffer(HalDisplay::HALF_REFRESH);
         renderer.preconditionGrayscale();
+        pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
       }
-      pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
     } else if (overlapRefresh) {
       ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, /*async=*/true);
     } else {
       renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
-      pagesUntilFullRefresh--;
+      if (--pagesUntilFullRefresh <= 1) periodicCleanupPending = true;
     }
   } else {
     ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
   }
+  openFramePending = false;
   const auto tDisplay = millis();
 
   if (tiledGrayscale) {

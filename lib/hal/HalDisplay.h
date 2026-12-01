@@ -120,6 +120,13 @@ class HalDisplay {
   void displayGrayscaleBase(RefreshMode fallback = HALF_REFRESH, bool turnOffScreen = false);
   bool displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback = HALF_REFRESH, bool turnOffScreen = false);
 
+  // 000-51x 41b-11: scope of the next grayscale cleanup commit — a row band
+  // 0..freeink::gray3cleanup::kBandCount-1, kFullPanel, or kNoCleanup.
+  // One-shot; panels whose cleanup is not a host-side invert pair ignore it.
+  void setNextCleanupBand(int band) { einkDisplay.setNextCleanupBand(band); }
+  // True while the retained grayscale history still matches the glass.
+  bool gray3HistoryValid() const { return einkDisplay.gray3HistoryValid(); }
+
   void copyGrayscaleBuffers(const uint8_t* lsbBuffer, const uint8_t* msbBuffer);
   void copyGrayscaleLsbBuffers(const uint8_t* lsbBuffer);
   void copyGrayscaleMsbBuffers(const uint8_t* msbBuffer);

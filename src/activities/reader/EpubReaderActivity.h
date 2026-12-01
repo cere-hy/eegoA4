@@ -71,6 +71,18 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long prebuildStartMs = 0;
   unsigned long prebuildProgressMs = 0;
   uint16_t prebuildLastPageCount = 0;
+  // 000-51x 41g-3': the first page presented after the book opens commits
+  // straight to Gray3 (no B/W HALF round trip and no invert pair). Consumed by
+  // the first renderContents() commit; the panel's own first-refresh safeguard
+  // is untouched.
+  bool openFramePending = true;
+  // 000-51x 41b-11: rotation position for the banded periodic cleanup.
+  uint8_t cleanupBandCursor = 0;
+  // True when the refresh counter reached its cleanup point by decrementing,
+  // i.e. this is the cadence's own cleanup and may be scoped to one band.
+  // Explicit requests (=1 from a manual refresh, the build-popup fallback or a
+  // menu return) leave it false and still clean the whole panel.
+  bool periodicCleanupPending = false;
   // 000-41a: a page-turn request timestamp used only by the [PAGE] turn wait
   // diagnostic. Set when a manual turn is accepted; consumed once at the next
   // completed render. Zero means no turn is pending measurement.

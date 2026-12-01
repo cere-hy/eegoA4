@@ -1046,6 +1046,12 @@ void FreeInkDisplay::preconditionGrayscale() {
   _driver->preconditionGrayscale(_bus, 0, 0, getDisplayWidth(), getDisplayHeight());
 }
 
+void FreeInkDisplay::setNextCleanupBand(const int band) {
+  if (_driver) _driver->setNextCleanupBand(band);
+}
+
+bool FreeInkDisplay::gray3HistoryValid() const { return _driver && _driver->gray3HistoryValid(); }
+
 void FreeInkDisplay::preconditionGrayscale(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
   if (_inverted) return;
   DisplayPmLock pmLock;

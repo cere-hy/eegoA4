@@ -409,10 +409,28 @@ void Uc8279cA4Driver::displayGray(EpdBus& bus, const uint8_t* fb, const bool tur
     if (_cleanupPage) {
       // Stock's periodic cleanup: the page with black and white swapped
       // (middle kept), then the page itself, both as Gray3 transitions.
-      for (size_t i = 0; i < n; ++i) _grayLsb[i] = static_cast<uint8_t>(~(_grayLsb[i] | _grayMsb[i]));
-      showGray3(bus);
-      for (size_t i = 0; i < n; ++i) _grayLsb[i] = static_cast<uint8_t>(~(_grayLsb[i] | _grayMsb[i]));
+      // 000-51x 41b-11: the swap covers one row band (or the whole panel).
+      // Rows outside the band are identical in both commits, so their level
+      // never changes; the panel is swept band by band over kIntervalPages
+      // page turns and the cleaned area per window is unchanged.
+      const int band = _nextCleanupBand;
+      if (band != gray3cleanup::kNoCleanup) {
+        const int y0 = gray3cleanup::isBand(band) ? gray3cleanup::bandBegin(band, _height) : 0;
+        const int y1 = gray3cleanup::isBand(band) ? gray3cleanup::bandEnd(band, _height) : _height;
+        const auto swapRows = [&] {
+          for (int y = y0; y < y1; ++y) {
+            const size_t row = static_cast<size_t>(y) * _widthBytes;
+            for (uint16_t xb = 0; xb < _widthBytes; ++xb) {
+              _grayLsb[row + xb] = static_cast<uint8_t>(~(_grayLsb[row + xb] | _grayMsb[row + xb]));
+            }
+          }
+        };
+        swapRows();
+        showGray3(bus);
+        swapRows();
+      }
     }
+    _nextCleanupBand = gray3cleanup::kFullPanel;
     showGray3(bus);
     _basePending = false;
     _cleanupPage = false;

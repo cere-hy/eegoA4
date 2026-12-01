@@ -16,8 +16,21 @@ with tempfile.TemporaryDirectory(prefix="uc8279c-a4-test-") as directory:
         shutil.copy2(SOURCE / "driver" / name, root / "driver" / name)
     shutil.copy2(SOURCE / "lut/Uc8279cA4Luts.h", root / "lut/Uc8279cA4Luts.h")
     shutil.copy2(SOURCE.parent / "include/GrayscaleCapabilities.h", root / "GrayscaleCapabilities.h")
+    # 000-51x 41b-11: the driver includes the band contract from the public
+    # include dir; the flat test tree keeps it next to the driver.
+    shutil.copy2(SOURCE.parent / "include/Gray3Cleanup.h", root / "Gray3Cleanup.h")
     panel = root / "driver/PanelDriver.h"
     panel.write_text(panel.read_text().replace("../../include/GrayscaleCapabilities.h", "../GrayscaleCapabilities.h"))
+    a4 = root / "driver/Uc8279cA4Driver.h"
+    a4.write_text(a4.read_text().replace("../../include/Gray3Cleanup.h", "Gray3Cleanup.h"))
+    # The driver takes only the diagnostic waveform selector from the facade
+    # header, which itself pulls in SPI/Arduino; declare just that variable.
+    (root / "FreeInkDisplay.h").write_text('''#pragma once
+#include <cstdint>
+namespace freeink {
+inline uint8_t g_a4WaveMode = 0;
+}
+''')
     (root / "Arduino.h").write_text('''#pragma once
 #include <cstdint>
 #include <cstddef>
@@ -50,6 +63,9 @@ public:
   size_t lutBytes=0;
   std::vector<std::vector<uint8_t>> lut20s;
   std::vector<uint8_t> oldPlane, newPlane, oldAtRefresh, newAtRefresh;
+  // Per-refresh snapshots, oldest first: a cleanup pair is two refreshes, so
+  // the first commit is only visible here.
+  std::vector<std::vector<uint8_t>> oldHistory, newHistory;
   void cmd(uint8_t c) {
     command=c;
     if(c==0x10) oldPlane.clear();
@@ -59,6 +75,8 @@ public:
       ++refreshes;
       oldAtRefresh=oldPlane;
       newAtRefresh=newPlane;
+      oldHistory.push_back(oldPlane);
+      newHistory.push_back(newPlane);
     }
   }
   void cmdData(uint8_t c, const uint8_t* p, size_t n) {

@@ -209,6 +209,15 @@ class PanelDriver {
     (void)bus;
     (void)bw;
   }
+  // 000-51x 41b-11: scope of the NEXT grayscale cleanup commit. Drivers that
+  // implement their periodic cleanup as a host-side invert pair can restrict
+  // the inverted area to one row band; see Gray3Cleanup.h for the contract
+  // (kFullPanel / 0..kBandCount-1 / kNoCleanup, one-shot). Default: ignore.
+  virtual void setNextCleanupBand(int band) { (void)band; }
+  // True while the driver's retained grayscale history still matches the glass,
+  // so the next overlay commit is a differential pass instead of a base re-pave.
+  // Diagnostic only; default drivers keep no such history.
+  virtual bool gray3HistoryValid() const { return false; }
 
   // --- optional, controller-specific hooks (no-op by default) ---
   virtual void requestResync(uint8_t settlePasses) { (void)settlePasses; }

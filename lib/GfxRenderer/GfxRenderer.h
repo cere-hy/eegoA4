@@ -409,6 +409,12 @@ class GfxRenderer {
   void displayGrayscaleBase(HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;
   bool displayGrayscaleBase(HalDisplay::GrayscaleMode mode,
                             HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;
+  // 000-51x 41b-11: scope of the next grayscale cleanup commit (one-shot).
+  // A4 only; every other panel ignores it.
+  void setNextCleanupBand(int band) const { display.setNextCleanupBand(band); }
+  // True while the panel's retained grayscale history still matches the glass:
+  // the next overlay commit is a differential pass, not a base re-pave.
+  bool gray3HistoryValid() const { return display.gray3HistoryValid(); }
   void copyGrayscaleLsbBuffers() const;
   void copyGrayscaleMsbBuffers() const;
   void displayGrayBuffer() const;

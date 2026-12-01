@@ -235,6 +235,53 @@ int main() {
     driver.deepSleep(bus);
     assert(bus.powerOffs == offs + 2 && "deep sleep after idle sends no second power-off");
   }
+  // 000-51x 41b-11: a periodic cleanup inverts ONE row band; kBandCount
+  // consecutive cleanups cover all 552 rows exactly once, and kFullPanel keeps
+  // stock's whole-panel pass (manual refresh).
+  {
+    driver.begin(bus);
+    std::vector<uint8_t> white(bytes, 0xff), none(bytes, 0x00);
+    driver.display(bus, white.data(), nullptr, RefreshMode::Full, false);
+    const auto gray3WhitePage = [&] {
+      driver.beginGrayscale(bus, white.data(), GrayscaleMode::Overlay, RefreshMode::Half, false);
+      driver.writeGrayscalePlaneStrip(bus, GrayPlane::Lsb, white.data(), 0, 552);
+      driver.writeGrayscalePlaneStrip(bus, GrayPlane::Msb, none.data(), 0, 552);
+      driver.displayGray(bus, white.data(), false, nullptr, false);
+    };
+    driver.setNextCleanupBand(gray3cleanup::kNoCleanup);
+    gray3WhitePage();  // establishes an all-white Gray3 history
+    assert(driver.gray3HistoryValid());
+
+    std::vector<int> hits(552, 0);
+    for (int band = 0; band < gray3cleanup::kBandCount; ++band) {
+      driver.setNextCleanupBand(band);
+      const auto before = bus.refreshes;
+      gray3WhitePage();
+      assert(bus.refreshes == before + 2 && "a cleanup page is the stock two-commit pair");
+      // Commit 1 carries the swap, commit 2 the real page. Rows go out bottom
+      // row first, each row one 96-byte chunk ahead of 48 padding rows.
+      const auto& swapped = bus.oldHistory[before];
+      const auto& restored = bus.newHistory[before + 1];
+      const int y0 = gray3cleanup::bandBegin(band, 552);
+      const int y1 = gray3cleanup::bandEnd(band, 552);
+      for (int y = 0; y < 552; ++y) {
+        const size_t i = static_cast<size_t>(551 - y) * 96;
+        const bool inBand = y >= y0 && y < y1;
+        assert(swapped[i] == (inBand ? 0xff : 0x00) && "cleanup must invert exactly one band");
+        assert(restored[i] == (inBand ? 0xff : 0x00) && "the second commit must drive the band back");
+        if (inBand) ++hits[y];
+      }
+    }
+    for (int y = 0; y < 552; ++y) assert(hits[y] == 1 && "every row must be swept exactly once");
+
+    // No selector: the manual-refresh pass still inverts the whole panel.
+    driver.setNextCleanupBand(gray3cleanup::kFullPanel);
+    const auto before = bus.refreshes;
+    gray3WhitePage();
+    const auto& swapped = bus.oldHistory[before];
+    for (int y = 0; y < 552; ++y) assert(swapped[static_cast<size_t>(551 - y) * 96] == 0xff);
+  }
+
   std::cout << "PASS: A4 FAST cadence, post-AA pixel transitions, retained baseline, explicit cleanup, four-gray and "
                "Gray3 wire encoding, stock power hold and wake, idle power-off\n";
 }

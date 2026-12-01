@@ -145,6 +145,12 @@ class FreeInkDisplay {
   // (full buffers or consecutive strips per plane) before displayGrayBuffer().
   // False means the requested mode is unavailable; no base was painted.
   bool displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback = HALF_REFRESH, bool turnOffScreen = false);
+  // Scope of the next grayscale cleanup commit (one-shot): a row band
+  // 0..kBandCount-1, gray3cleanup::kFullPanel, or gray3cleanup::kNoCleanup.
+  // Panels whose cleanup is not a host-side invert pair ignore it.
+  void setNextCleanupBand(int band);
+  // True while the retained grayscale history still matches the glass.
+  bool gray3HistoryValid() const;
   void copyGrayscaleBuffers(const uint8_t* lsbBuffer, const uint8_t* msbBuffer);
   void copyGrayscaleLsbBuffers(const uint8_t* lsbBuffer);
   void copyGrayscaleMsbBuffers(const uint8_t* msbBuffer);

@@ -6,6 +6,8 @@
 
 #include "PanelDriver.h"
 
+#include "../../include/Gray3Cleanup.h"
+
 namespace freeink {
 
 class Uc8279cA4Driver : public PanelDriver {
@@ -37,6 +39,15 @@ class Uc8279cA4Driver : public PanelDriver {
   void copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) override;
   void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
   void cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) override;
+  // 000-51x 41b-11: which part of the panel the NEXT cleanup commit inverts.
+  // gray3cleanup::kFullPanel (default) keeps stock's whole-panel pass,
+  // 0..kBandCount-1 inverts one row band, kNoCleanup commits the page without
+  // an invert pair. One-shot: consumed (and reset to kFullPanel) by the next
+  // displayGray() that owns a cleanup page.
+  void setNextCleanupBand(int band) override { _nextCleanupBand = band; }
+  // True while the Gray3 history on the glass still matches _gray3White/Middle,
+  // i.e. an overlay commit is a differential pass rather than a base re-pave.
+  bool gray3HistoryValid() const override { return _gray3HistoryValid; }
 
  private:
   void hardwareReset(EpdBus& bus);
@@ -85,6 +96,7 @@ class Uc8279cA4Driver : public PanelDriver {
   uint8_t* _gray3Middle = nullptr;
   bool _gray3HistoryValid = false;
   bool _gray3Session = false;  // controller is already set up and powered for Gray3
+  int _nextCleanupBand = gray3cleanup::kFullPanel;  // consumed by the next cleanup commit
 };
 
 PanelDriver& uc8279cA4Driver();
