@@ -1,0 +1,3 @@
+ab834d99cbb846ae14ce2e50069defbccc8c2b6ef509cedf13952b337415cf43  firmware.app.bin
+a3cb6f5c31254fba92e216b9e34e2bec46c7feed33f14b40212456226f4b643f  firmware.factory.bin
+4899e5ae12d736cd81b1f90cc42dd9cb58f4920dc9c59dfba8f182707648303d  firmware.elf

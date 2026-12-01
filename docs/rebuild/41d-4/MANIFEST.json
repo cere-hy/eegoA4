@@ -1,0 +1,42 @@
+{
+  "schema": "eegoA4-port/B1/factory-manifest-v1",
+  "platform": "espressif32@55.03.311 (pioarduino / ESP-IDF 5.5.5 / Arduino 3.3.11)",
+  "env": "eego_a4",
+  "flash_size": 16777216,
+  "factory_size": 6089056,
+  "app_size": 6023520,
+  "factory_minus_app": 65536,
+  "factory_sha256": "a3cb6f5c31254fba92e216b9e34e2bec46c7feed33f14b40212456226f4b643f",
+  "source_date_epoch": "1794813449",
+  "segments": [
+    {
+      "name": "bootloader",
+      "offset": 0,
+      "size": 18720,
+      "sha256": "15f88ae11793eddc5b7e1f770fba54b10a6f59809c14d7c51cfbf0db8d2fa3ca",
+      "src": ".pio/build/eego_a4/bootloader.bin"
+    },
+    {
+      "name": "partitions",
+      "offset": 32768,
+      "size": 3072,
+      "sha256": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce",
+      "src": ".pio/build/eego_a4/partitions.bin"
+    },
+    {
+      "name": "otadata",
+      "offset": 57344,
+      "size": 8192,
+      "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+      "src": "/root/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+    },
+    {
+      "name": "app",
+      "offset": 65536,
+      "size": 6023520,
+      "sha256": "ab834d99cbb846ae14ce2e50069defbccc8c2b6ef509cedf13952b337415cf43",
+      "src": ".pio/build/eego_a4/firmware.bin"
+    }
+  ],
+  "selfcheck": "PASS (byte-cmp + sha256, all 4 segments)"
+}
