@@ -80,3 +80,31 @@ echo "// Guard against any hash accidentally producing 0."
 for name in "${FONT_ID_NAMES[@]}"; do
   echo "static_assert(${name} != 0, \"Font ID collision with sentinel\");"
 done
+
+# ── builtin.ttf content tag ──────────────────────────────────────────────
+# assets/fonts/builtin.ttf is the only font that ships inside the app image.
+# Its bytes now take part in computeTtfFontId(), so editing a glyph (50x added
+# U+25CF, 51x retuned it) invalidates the section caches that were laid out
+# with the old metrics. 64-bit FNV-1a over the file, low 32 bits; needs python3
+# only (the ids above still need ruby).
+BUILTIN_TTF="../../../assets/fonts/builtin.ttf"
+if [ -f "$BUILTIN_TTF" ]; then
+  BUILTIN_TTF_TAG=$(python3 - "$BUILTIN_TTF" <<'PY'
+import sys
+h = 0xcbf29ce484222325
+with open(sys.argv[1], "rb") as f:
+    for b in f.read():
+        h ^= b
+        h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+print("0x%08Xu" % (h & 0xFFFFFFFF))
+PY
+)
+else
+  echo "WARNING [build-font-ids.sh]: $BUILTIN_TTF missing; content tag = 0 (feature off)" >&2
+  BUILTIN_TTF_TAG="0x00000000u"
+fi
+
+echo ""
+echo "// builtin.ttf content tag (FNV-1a-64 low 32 bits). Regenerated with this script;"
+echo "// changing assets/fonts/builtin.ttf without rerunning it lets stale section caches pass."
+echo "#define BUILTIN_TTF_CONTENT_TAG ${BUILTIN_TTF_TAG}"

@@ -30,6 +30,14 @@ int computeTtfFontId(const char* familyName, uint8_t pointSize) {
   }
   hash ^= pointSize;
   hash *= 16777619u;
+#if BUILTIN_TTF_CONTENT_TAG != 0u  // 0 = build-font-ids.sh not run; keep the old formula
+  // E-41e-2 F3: the embedded face's bytes are an input to the id, so replacing
+  // builtin.ttf (50x added U+25CF, 51x retuned it) invalidates the section caches
+  // the old metrics produced. Mixing it in *before* the salt keeps this uniform
+  // with the other steps; XOR-ing it into the result would correlate with it.
+  hash ^= static_cast<uint32_t>(BUILTIN_TTF_CONTENT_TAG);
+  hash *= 16777619u;
+#endif
   hash ^= 0x54544600u;  // "TTF\0" salt to avoid colliding with cpfont ids
   const int id = static_cast<int>(hash);
   return id != 0 ? id : 1;

@@ -18,3 +18,7 @@ static_assert(NOTOSANS_18_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(UI_10_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(UI_12_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(SMALL_FONT_ID != 0, "Font ID collision with sentinel");
+
+// builtin.ttf content tag (FNV-1a-64 low 32 bits). Regenerated with this script;
+// changing assets/fonts/builtin.ttf without rerunning it lets stale section caches pass.
+#define BUILTIN_TTF_CONTENT_TAG 0xD0122636u

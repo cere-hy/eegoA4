@@ -230,3 +230,22 @@ To list all presets with codepoint counts:
 `--force-autohint` — force FreeType's auto-hinter instead of the font's native hinting (useful when a font's built-in hints produce poor results at small sizes).
 
 Install custom fonts via the web interface or manual SD card copy.
+
+## Changing the embedded font (`assets/fonts/builtin.ttf`)
+
+`assets/fonts/builtin.ttf` is the one font that ships inside the application image. It carries the PUSH face and the tier-① CJK coverage for the built-in families, so a glyph edit changes line widths and therefore pagination.
+
+Its bytes are now part of `computeTtfFontId()`: the id fed to section caches is FNV-1a over `(family, point size, builtin.ttf content tag)`. Editing a glyph without refreshing the tag would let section caches laid out with the old metrics pass validation and be reused.
+
+So **any** change to `builtin.ttf` takes two steps, committed together:
+
+```bash
+# 1. edit / replace assets/fonts/builtin.ttf
+# 2. regenerate the generated header (ruby for the built-in ids, python3 for the tag)
+bash lib/EpdFont/scripts/build-font-ids.sh > src/fontIds.h
+git diff src/fontIds.h        # expect BUILTIN_TTF_CONTENT_TAG to change
+```
+
+The first book opened after such a build rebuilds its chapter (one-time, `Parameters do not match` in the serial log); the rest of the library follows as chapters are opened.
+
+> Note: the seven built-in font ids in `src/fontIds.h` were last regenerated before the 2026‑10‑09 glyph refresh (commit `40b313a3`), so the script currently produces different values for six of them. Review the diff before committing a regeneration; that is a separate, pre-existing drift from the embedded-font tag.
