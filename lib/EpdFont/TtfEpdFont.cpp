@@ -17,6 +17,24 @@
 
 namespace {
 
+// 41d-4 R2: 4-level (twoBit) coverage quantizer thresholds. An 8-bit coverage
+// sample maps to level 0/1/2/3 at kCovTh0/1/2. Defaults reproduce the shipped
+// 25/50/75% behaviour exactly (64/128/192). A candidate set (96/160 pair) is
+// kept behind a compile-time switch for the on-device A/B: narrowing the
+// mid-grey band darkens stems and reduces grey halo; the two candidate values
+// share kCovTh1 so the 50% BW threshold stays fixed. Override via
+//   -DCROSSPOINT_41D4_COV_CANDIDATE=1
+// and keep kCovTh0/1/2 as a single edit point either way.
+#if defined(CROSSPOINT_41D4_COV_CANDIDATE)
+constexpr uint8_t kCovTh0 = 96;
+constexpr uint8_t kCovTh1 = 128;
+constexpr uint8_t kCovTh2 = 160;
+#else
+constexpr uint8_t kCovTh0 = 64;
+constexpr uint8_t kCovTh1 = 128;
+constexpr uint8_t kCovTh2 = 192;
+#endif
+
 // S3c+ [EHP-PROF] cumulative glyph-rasterization profile. All state is
 // file-static and touched only on the single render task (RenderLock serializes
 // layout + render), so plain counters suffice — no allocation, no atomics in
@@ -600,15 +618,17 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     for (uint32_t i = 0; i < px; ++i) {
       const uint8_t a = g->pixels[i];
       if (f.twoBit) {
-        // Same 25/50/75% level thresholds as the .cpfont converter
-        // (fontconvert_sdcard.py's 4-bit >=4/8/12 downsample), so a TTF face
-        // prints at the same stroke weight as its .cpfont rendition. The BW
-        // page-turn pass inks ANY nonzero level, so the 25% start is what
+        // 41d-4 R2: same 25/50/75% level thresholds as the .cpfont converter
+        // (fontconvert_sdcard.py's 4-bit >=4/8/12 downsample), now named constants
+        // (kCovTh0/1/2) so the on-device A/B can tune the grey band in one place.
+        // The BW page-turn pass inks ANY nonzero level, so the 25% start is what
         // gives CJK strokes their full weight; starting at 50% rendered
         // visibly thinner than cpfont.
-        const uint8_t v = a < 64 ? 0 : a < 128 ? 1 : a < 192 ? 2 : 3;
+        const uint8_t v = a < kCovTh0 ? 0 : a < kCovTh1 ? 1 : a < kCovTh2 ? 2 : 3;
         dst[i >> 2] |= static_cast<uint8_t>(v << ((3 - (i & 3)) * 2));
-      } else if (a >= 128) {
+      } else if (a >= kCovTh1) {
+        // 1-bit path keeps the 50% ink threshold; kCovTh1 is 128 in both the
+        // default and the 41d-4 candidate set, so this branch is unchanged.
         dst[i >> 3] |= static_cast<uint8_t>(1u << (7 - (i & 7)));
       }
     }

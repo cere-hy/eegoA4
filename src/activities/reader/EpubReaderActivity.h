@@ -5,8 +5,6 @@
 #include <Epub/PageLink.h>
 #include <Epub/Section.h>
 
-#include <DebugProbe.h>  // 000-51x-probe: A1 ctor probe (temporary instrumentation)
-
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -312,9 +310,7 @@ class EpubReaderActivity final : public ReaderActivity {
  public:
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
                               bool allowFastInitialRefresh)
-      : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {
-    PROBE("A1 ctor openFramePending=%d", openFramePending ? 1 : 0);
-  }
+      : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
   ~EpubReaderActivity() override;
 
   void onEnter() override;   // B4′: register 0x1A scene emitter (radio stays with B3)
