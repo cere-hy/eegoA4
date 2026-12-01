@@ -3,6 +3,7 @@
 
 #include <BidiUtils.h>
 #include <BoardConfig.h>
+#include <DebugProbe.h>  // 000-51x-probe: B8 precondition probe
 #include <BuildScratch.h>
 #include <FontDecompressor.h>
 #include <HalGPIO.h>
@@ -2536,7 +2537,11 @@ bool GfxRenderer::displayRetainedGrayscaleOverlay(int x, int y, int width, int h
   return display.displayRetainedGrayscaleOverlay(x0, y0, std::abs(ax - bx) + 1, std::abs(ay - by) + 1, restore);
 }
 
-void GfxRenderer::preconditionGrayscale() const { display.preconditionGrayscale(); }
+void GfxRenderer::preconditionGrayscale() const {
+  PROBE("B8 precondition ENTER");
+  display.preconditionGrayscale();
+  PROBE("B8 precondition EXIT");
+}
 
 void GfxRenderer::preconditionGrayscale(int x, int y, int w, int h) const {
   if (w <= 0 || h <= 0) return;

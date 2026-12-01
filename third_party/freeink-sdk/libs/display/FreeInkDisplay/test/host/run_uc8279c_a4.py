@@ -44,6 +44,12 @@ inline unsigned long millis() { static unsigned long t; return ++t; }
 inline void delay(unsigned long) {}
 inline int digitalRead(int) { return 0; }
 ''')
+    # 000-51x-probe: the driver now includes DebugProbe.h for B7 probes. On the
+    # host the probe macros are no-ops (no Arduino serial / no probePrintf_).
+    (root / "DebugProbe.h").write_text('''#pragma once
+#define PROBE(...) ((void)0)
+#define PROBE_RA(...) ((void)0)
+''')
     (root / "BoardConfig.h").write_text('''#pragma once
 namespace BoardConfig {
 inline struct { unsigned short displayWidth=768, displayHeight=552; unsigned displaySpiHz=0; } ACTIVE;

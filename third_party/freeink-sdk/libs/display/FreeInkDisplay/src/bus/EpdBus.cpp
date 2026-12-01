@@ -1,6 +1,7 @@
 #include "EpdBus.h"
 
 #include <BoardConfig.h>
+#include <DebugProbe.h>  // 000-51x-probe: B6 power-wait return-chain probe
 #include <driver/gpio.h>
 #if defined(ARDUINO) && defined(CONFIG_PM_ENABLE) && CONFIG_PM_ENABLE
 #include <esp_pm.h>
@@ -292,7 +293,10 @@ void EpdBus::createPmLocks() {
 #endif
 }
 
-void EpdBus::waitBusy(const char* tag) { waitBusy(_busy, tag); }
+void EpdBus::waitBusy(const char* tag) {
+  PROBE_RA("B6 PWR-WAIT %s", tag ? tag : "(null)");
+  waitBusy(_busy, tag);
+}
 
 void EpdBus::waitBusy(BusyPolarity p, const char* tag) {
   const unsigned long start = millis();

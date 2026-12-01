@@ -1,6 +1,7 @@
 #include "Uc8279cA4Driver.h"
 
 #include <BoardConfig.h>
+#include <DebugProbe.h>  // 000-51x-probe: B7 first-refresh probes
 #include <FreeInkDisplay.h>  // 000-41b-1: freeink::g_a4WaveMode diagnostic selector
 #include <esp_heap_caps.h>
 
@@ -195,6 +196,7 @@ void Uc8279cA4Driver::begin(EpdBus& bus) {
   hardwareReset(bus);
   initController(bus, Session::Bw);
   _firstRefreshPending = true;
+  PROBE("B7 firstRefresh SET @line=%d", __LINE__);
 }
 
 void Uc8279cA4Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, const RefreshMode mode,
@@ -231,6 +233,7 @@ void Uc8279cA4Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* pre
     // Treat it as a complete refresh.
     loadFullLut(bus);
   }
+  PROBE("B7 firstRefresh CHECK v=%d @line=%d", _firstRefreshPending ? 1 : 0, __LINE__);
   if (_firstRefreshPending) {
     // One full pass leaves the image held through sleep ghosting through the
     // first frame. Drive every pixel to the inverse first, then to the target.
@@ -249,6 +252,7 @@ void Uc8279cA4Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* pre
     // state or residual AA charge even with the fast waveform.
     writeFrame(bus, CMD_DTM1, fb, /*invert=*/true);
     _firstRefreshPending = false;
+    PROBE("B7 firstRefresh CLEAR @line=%d", __LINE__);
   }
   writeFrame(bus, CMD_DTM2, fb);
   refresh(bus, fb);
@@ -370,6 +374,7 @@ void Uc8279cA4Driver::showGray3(EpdBus& bus) {
   _gray3HistoryValid = true;
   _gray3Session = true;
   _firstRefreshPending = false;
+  PROBE("B7 firstRefresh CLEAR @line=%d", __LINE__);
   _redriveAfterGray = true;
 }
 
@@ -464,6 +469,7 @@ void Uc8279cA4Driver::displayGray(EpdBus& bus, const uint8_t* fb, const bool tur
   writeFrame(bus, CMD_DTM2, _grayLsb);
   // Both gray planes are fully written, replacing the unknown startup state.
   _firstRefreshPending = false;
+  PROBE("B7 firstRefresh CLEAR @line=%d", __LINE__);
   loadGrayLut(bus);
   ensurePowerOn(bus);
   bus.cmd(CMD_DISPLAY_REFRESH);

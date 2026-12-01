@@ -10,6 +10,7 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <Gray3Cleanup.h>  // 000-51x 41b-11: band count / cleanup cadence
+#include <DebugProbe.h>  // 000-51x-probe: A2-A5 probes (temporary instrumentation)
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
@@ -2426,6 +2427,7 @@ void EpubReaderActivity::rememberCurrentContentOffset() {
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,
                                         const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft) {
+  PROBE("A2 renderContents enter openFrame=%d untilFull=%d", openFramePending ? 1 : 0, pagesUntilFullRefresh);
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
   const int fontId = effectiveReaderFontId();
@@ -2541,10 +2543,16 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         // disturbance shrinks to 1/K of the screen. Explicit cleanup requests
         // (manual refresh, the build-popup fallback, menu return) still clean
         // the whole panel — they are not part of the cadence.
+        // A4: no `nextCleanupMode` variable exists in this tree; report the
+        // three real selectors that decide HALF/Gray3/cleanupPair.
+        PROBE("A4 frame mode openFrame=%d cleanup=%d band=%d", openFramePending ? 1 : 0,
+              periodicCleanupPending ? 1 : 0, cleanupBandCursor);
         if (openFramePending) {
           LOG_DBG("ERS", "[OPEN] gray-%s (base HALF)", renderer.gray3HistoryValid() ? "diff" : "fresh");
           renderer.setNextCleanupBand(freeink::gray3cleanup::kNoCleanup);
+          PROBE("A5 gray3 submit ENTER (openFrame)");
           renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+          PROBE("A5 gray3 submit EXIT (openFrame)");
         } else if (periodicCleanupPending) {
           const int band = cleanupBandCursor;
           cleanupBandCursor = static_cast<uint8_t>((band + 1) % freeink::gray3cleanup::kBandCount);
@@ -2552,11 +2560,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
                   freeink::gray3cleanup::bandBegin(band, renderer.getDisplayHeight()),
                   freeink::gray3cleanup::bandEnd(band, renderer.getDisplayHeight()));
           renderer.setNextCleanupBand(band);
+          PROBE("A5 gray3 submit ENTER (band %d)", band);
           renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+          PROBE("A5 gray3 submit EXIT (band %d)", band);
         } else {
           LOG_DBG("ERS", "[CLEAN] full panel");
           renderer.setNextCleanupBand(freeink::gray3cleanup::kFullPanel);
+          PROBE("A5 gray3 submit ENTER (full)");
           renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+          PROBE("A5 gray3 submit EXIT (full)");
         }
         periodicCleanupPending = false;
         pagesUntilFullRefresh = freeink::gray3cleanup::kIntervalPages;
@@ -2577,6 +2589,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
   }
   openFramePending = false;
+  PROBE("A3 CLEAR openFrame @line=%d", __LINE__);
   const auto tDisplay = millis();
 
   if (tiledGrayscale) {
