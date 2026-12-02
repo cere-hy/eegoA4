@@ -1,12 +1,27 @@
 builtin-cjk.ttf — embedded Simplified-Chinese vector fallback subset
 =====================================================================
 
-Source font : Noto Sans SC (SubsetOTF SC Regular)
-Upstream    : https://github.com/notofonts/noto-cjk
-Subsetted by: pyftsubset, GB2312 level-1 (3755 Hanzi) + 45 full-width
-              punctuation/space = 3800 glyphs, --no-hinting, CFF outlines.
+Source font : Noto Sans SC, TrueType (glyf) build, static instance wght=400
+Upstream    : https://github.com/google/fonts/tree/main/ofl/notosanssc
+              file NotoSansSC[wght].ttf, 17,772,300 B,
+              sha256 a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da
+Version     : 2.004-H2 (name ID 5)
+Prepared by : fontTools 4.61.1 varLib.instancer wght=400  (drops fvar/gvar;
+              output is a static TrueType face, not a format conversion),
+              then pyftsubset driven by assets/fonts/builtin-cjk.cps.txt.
+Subset      : GB2312 level-1 (3755 Hanzi, each codepoint enumerated) +
+              ASCII U+0020-007E + CJK symbols U+3000-303F +
+              half/fullwidth forms U+FF00-FFEF.
+              Options: --no-hinting --layout-features='' \
+                       --drop-tables+=GSUB,GPOS,GDEF,DSIG \
+                       --name-IDs='*' --name-languages='*' \
+                       --notdef-glyph --notdef-outline
+Result      : 4,138 glyphs, 1,153,560 B, sfntVersion 0x00010000 (glyf/loca),
+              sha256 cfd9bac49b21a2b753aab765564a466c0da2020625b89c10fd8069d2536aad8d
 Copyright   : Copyright 2014-2021 Adobe (http://www.adobe.com/), with
               Reserved Font Name 'Source'. Noto is a trademark of Google LLC.
+              The copyright and license strings are retained in the subset
+              name table (name IDs 0 and 13) as required by the OFL.
 License     : SIL Open Font License, Version 1.1 (full text below).
 
 This file is distributed under the SIL OFL 1.1. It is bundled unmodified

@@ -1,0 +1,35 @@
+{
+  "schema": "eegoA4-port/B1/factory-manifest-v1",
+  "platform": "espressif32@55.03.311 (pioarduino / ESP-IDF 5.5.5 / Arduino 3.3.11)",
+  "env": "eego_a4",
+  "flash_size": 16777216,
+  "factory_size": 7196336,
+  "app_size": 7130800,
+  "factory_minus_app": 65536,
+  "factory_sha256": "1e061d37414d9e9719651adb0a3d467fef62d367cad544118c92cd7d85d1e189",
+  "source_date_epoch": "1794813449",
+  "segments": [
+    {
+      "name": "bootloader",
+      "offset": 0,
+      "size": 18720,
+      "sha256": "15f88ae11793eddc5b7e1f770fba54b10a6f59809c14d7c51cfbf0db8d2fa3ca",
+      "src": ".pio/build/eego_a4/bootloader.bin"
+    },
+    {
+      "name": "partitions",
+      "offset": 32768,
+      "size": 3072,
+      "sha256": "fedc936b5d5fc907ea91bcab7924930fc3c2bf9baea5d40ea45045c35aae4946",
+      "src": ".pio/build/eego_a4/partitions.bin"
+    },
+    {
+      "name": "app",
+      "offset": 65536,
+      "size": 7130800,
+      "sha256": "24c2c5d1eafe61b8177ffcbc8497f605a021b1845d841628690240f16595cb78",
+      "src": ".pio/build/eego_a4/firmware.bin"
+    }
+  ],
+  "selfcheck": "PASS (byte-cmp + sha256, all 3 segments)"
+}

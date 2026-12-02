@@ -25,4 +25,4 @@ static_assert(SMALL_FONT_ID != 0, "Font ID collision with sentinel");
 
 // builtin-cjk.ttf content tag (FNV-1a-64 low 32 bits). Mixing it into
 // computeTtfFontId invalidates section caches once when the CJK subset changes.
-#define BUILTIN_CJK_CONTENT_TAG 0xC250FB2Eu
+#define BUILTIN_CJK_CONTENT_TAG 0x9342DA2Eu
