@@ -17,23 +17,15 @@
 
 namespace {
 
-// 41d-4 R2: 4-level (twoBit) coverage quantizer thresholds. An 8-bit coverage
-// sample maps to level 0/1/2/3 at kCovTh0/1/2. Defaults reproduce the shipped
-// 25/50/75% behaviour exactly (64/128/192). A candidate set (96/160 pair) is
-// kept behind a compile-time switch for the on-device A/B: narrowing the
-// mid-grey band darkens stems and reduces grey halo; the two candidate values
-// share kCovTh1 so the 50% BW threshold stays fixed. Override via
-//   -DCROSSPOINT_41D4_COV_CANDIDATE=1
-// and keep kCovTh0/1/2 as a single edit point either way.
-#if defined(CROSSPOINT_41D4_COV_CANDIDATE)
+// 41d-4 R2 (final): 4-level (twoBit) coverage quantizer thresholds. An 8-bit
+// coverage sample maps to level 0/1/2/3 at kCovTh0/1/2. The A/B candidate set
+// (96/128/160) won on-device: narrowing the mid-grey band darkens stems and
+// reduces grey halo. kCovTh1 stays 128 so the 50% BW ink threshold is unchanged.
+// R1 2x supersampling was closed out on the task card (FreeType hinting-grid
+// conflict + the thresholds already capture most of the gain); not attempted.
 constexpr uint8_t kCovTh0 = 96;
 constexpr uint8_t kCovTh1 = 128;
 constexpr uint8_t kCovTh2 = 160;
-#else
-constexpr uint8_t kCovTh0 = 64;
-constexpr uint8_t kCovTh1 = 128;
-constexpr uint8_t kCovTh2 = 192;
-#endif
 
 // S3c+ [EHP-PROF] cumulative glyph-rasterization profile. All state is
 // file-static and touched only on the single render task (RenderLock serializes
