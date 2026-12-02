@@ -216,6 +216,17 @@ bool TtfEpdFont::load(const uint16_t pointSize, const bool twoBit, const size_t 
   return true;
 }
 
+// 41d-6-d1: read-only diagnostic forwarders to the regular face's FtFont.
+TtfEpdFont::FaceDiag TtfEpdFont::faceDiag() const {
+  const auto d = faces_[Regular].ft->faceDiag();
+  return FaceDiag{d.ret, d.numGlyphs, d.numCharmaps, d.formatTag};
+}
+
+TtfEpdFont::LibraryDiag TtfEpdFont::libraryDiag() {
+  const auto d = freeink::font::FtFont::libraryDiag();
+  return LibraryDiag{d.cff, d.ttf, d.major, d.minor, d.patch};
+}
+
 bool TtfEpdFont::loadVariantOf(TtfEpdFont& master, const uint16_t pointSize, const bool twoBit,
                                const size_t glyphCacheBytes, const uint16_t maxGlyphs) {
   loaded_ = false;

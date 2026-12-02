@@ -154,6 +154,24 @@ class TtfEpdFont {
   // NOT call this — page turns must retain the table (acceptance item 7).
   void invalidateAdvances() { ++advanceGeneration_; }
 
+  // 41d-6-d1 (diagnostic-only, read-only): snapshots from the underlying
+  // FtFont for field triage. No rendering state is touched.
+  struct FaceDiag {
+    uint32_t ret;
+    uint32_t numGlyphs;
+    uint32_t numCharmaps;
+    uint32_t formatTag;
+  };
+  FaceDiag faceDiag() const;
+  struct LibraryDiag {
+    uint8_t cff;
+    uint8_t ttf;
+    uint8_t major;
+    uint8_t minor;
+    uint8_t patch;
+  };
+  static LibraryDiag libraryDiag();
+
 #if defined(PF8E7_ADV_TRACE)
   // S3cPF8e-7 DIAG ONLY: renderer fontId stamped by SdCardFontSystem so the
   // [ADV] trace can report which font face served each advance. Compiled out of

@@ -63,6 +63,7 @@ bool ensureLib(FT_Error* error = nullptr) {
   FT_Add_Default_Modules(g_lib);  // register the sfnt/truetype/smooth/... modules
   return true;
 }
+
 constexpr uint32_t kTagWght = FT_MAKE_TAG('w', 'g', 'h', 't');
 constexpr uint32_t kTagItal = FT_MAKE_TAG('i', 't', 'a', 'l');
 constexpr uint32_t kTagSlnt = FT_MAKE_TAG('s', 'l', 'n', 't');
@@ -235,6 +236,39 @@ int32_t fixed16_16To26_6(const long value) {
   return int32_t(std::clamp<int64_t>(rounded, INT32_MIN, INT32_MAX));
 }
 }  // namespace
+
+// 41d-6-d1: read-only snapshots. g_lib / fontData_ / face_ are file/TU-scope
+// accessible here; nothing is initialized, changed or deinitialized.
+FtFont::LibraryDiag FtFont::libraryDiag() {
+  LibraryDiag d{0, 0, 0, 0, 0};
+  if (!g_lib) return d;
+  d.cff = FT_Get_Module(g_lib, "cff") ? 1 : 0;
+  d.ttf = FT_Get_Module(g_lib, "truetype") ? 1 : 0;
+  int maj = 0, min = 0, pat = 0;
+  FT_Library_Version(g_lib, &maj, &min, &pat);
+  d.major = static_cast<uint8_t>(maj);
+  d.minor = static_cast<uint8_t>(min);
+  d.patch = static_cast<uint8_t>(pat);
+  return d;
+}
+
+FtFont::FaceDiag FtFont::faceDiag() const {
+  FaceDiag d{0, 0, 0, 0};
+  d.ret = static_cast<uint32_t>(lastInitError_);
+  if (face_) {
+    const FT_Face f = static_cast<FT_Face>(face_);
+    d.numGlyphs = static_cast<uint32_t>(f->num_glyphs);
+    d.numCharmaps = static_cast<uint32_t>(f->num_charmaps);
+    // FT_FaceRec has no format_tag field in this curated FreeType; derive the
+    // sfnt flavour from the first four bytes of the borrowed font data instead
+    // (borrowed pointer outlives the face). 'OTTO'=>CFF, 0x00010000=>glyf.
+    if (fontData_ && fontDataSize_ >= 4) {
+      d.formatTag = (uint32_t(fontData_[0]) << 24) | (uint32_t(fontData_[1]) << 16) |
+                    (uint32_t(fontData_[2]) << 8) | uint32_t(fontData_[3]);
+    }
+  }
+  return d;
+}
 
 bool FtFont::configureMemory(const MemoryCallbacks* callbacks) {
   if (g_lib) return false;

@@ -109,6 +109,30 @@ class FtFont : public RasterFont {
   InitFailure lastInitFailure() const { return lastInitFailure_; }
   int lastInitError() const { return lastInitError_; }
 
+  // 41d-6-d1 (diagnostic-only, read-only): snapshot of the live FreeType
+  // library's registered drivers and version. Does not init/deinit anything;
+  // returns zeros if the library was never created. Used to answer "is the
+  // CFF driver compiled into this firmware?" from the device log.
+  struct LibraryDiag {
+    uint8_t cff;
+    uint8_t ttf;
+    uint8_t major;
+    uint8_t minor;
+    uint8_t patch;
+  };
+  static LibraryDiag libraryDiag();
+
+  // 41d-6-d1 (diagnostic-only, read-only): snapshot of this face's live
+  // FT_Face. ret is the last init error; numGlyphs/numCharmaps/formatTag come
+  // straight from the face record. All zeros when no face was created.
+  struct FaceDiag {
+    uint32_t ret;
+    uint32_t numGlyphs;
+    uint32_t numCharmaps;
+    uint32_t formatTag;
+  };
+  FaceDiag faceDiag() const;
+
   // Read face metadata without retaining a face. The family buffer is
   // optional and always NUL-terminated when familyCapacity is nonzero.
   static InspectResult inspectMemory(const uint8_t* data, uint32_t length, FaceInfo& info, char* family = nullptr,

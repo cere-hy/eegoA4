@@ -168,7 +168,23 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
                             static_cast<uint32_t>(pushembedfont::builtinCjkLen()));
       const size_t cjkCache = havePsram ? 128 * 1024 : 32 * 1024;
       const uint16_t cjkMax = havePsram ? 640 : 256;
-      if (cf->load(pt, /*twoBit=*/true, cjkCache, cjkMax)) {
+      const bool cjkOk = cf->load(pt, /*twoBit=*/true, cjkCache, cjkMax);
+
+      // 41d-6-d1 (diagnostic-only): D1 — face creation result straight from
+      // the live FT_Face. formatTag is the sfnt tag: 0x4F54544F='OTTO'(CFF),
+      // 0x00010000='true'/'glyf'(TrueType). Dump once per pt attempt.
+      {
+        const auto d = cf->faceDiag();
+        const uint32_t tag = d.formatTag;
+        const char tag4[5] = {static_cast<char>(tag >> 24), static_cast<char>(tag >> 16),
+                              static_cast<char>(tag >> 8), static_cast<char>(tag), '\0'};
+        const bool tagPrintable = tag >= 0x20202020u && tag <= 0x7E7E7E7Eu;
+        LOG_INF("PFNT", "cjk face: ret=%u num_glyphs=%u num_charmaps=%u format=%s(0x%08X) load=%d pt=%u",
+                d.ret, d.numGlyphs, d.numCharmaps, tagPrintable ? tag4 : "----", tag, cjkOk ? 1 : 0,
+                static_cast<unsigned>(pt));
+      }
+
+      if (cjkOk) {
         cf->build("\xE5\x95\x8A");  // "啊" — first GB2312-L1 glyph, warms the path
         pushCjk_ = std::move(cf);
         pushCjkPt_ = pt;
@@ -176,6 +192,17 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
                 (unsigned)pushembedfont::builtinCjkLen(), (unsigned)cjkMax);
       } else {
         LOG_ERR("SDFS", "builtin-cjk load failed @%upt", pt);
+      }
+    }
+
+    // 41d-6-d1 (diagnostic-only): D3 — FreeType module inventory, once at
+    // startup (after the first face init has created the shared library).
+    {
+      static bool s_freetypeDiagLogged = false;
+      if (!s_freetypeDiagLogged) {
+        s_freetypeDiagLogged = true;
+        const auto ld = TtfEpdFont::libraryDiag();
+        LOG_INF("PFNT", "freetype: CFF=%u TTF=%u version=%u.%u.%u", ld.cff, ld.ttf, ld.major, ld.minor, ld.patch);
       }
     }
   }
