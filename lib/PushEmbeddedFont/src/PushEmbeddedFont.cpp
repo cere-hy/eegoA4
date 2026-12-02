@@ -59,12 +59,6 @@ inline uint8_t cov1bit(uint8_t a) { return a < 128 ? 0 : 1; }
 bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   FallbackContext* c = static_cast<FallbackContext*>(ctx);
 
-  // 41d-6-d1 (diagnostic-only): per-tier result flags for the expanded miss
-  // log. t1 = tier① builtin vector produced a glyph; t2 = tier①½ embedded CJK
-  // vector produced a glyph; t3 = tier② PIF1 produced a glyph. cjkLoaded reports
-  // whether the CJK face pointer exists at all. Purely observational.
-  uint8_t dbgT1 = 0, dbgT2 = 0, dbgT3 = 0;
-
   // 000-40d: lazy chain invalidation. The settings-write path bumps generation
   // via setSdFallback(); drop the confirmed-absent set on first acquisition
   // after a change. No check in the generic draw loop — only here at chain
@@ -93,7 +87,6 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
     if (bmp && bytes && w <= 72 && h <= 72 &&
         font.injectGlyph(style, cp, w, h, bmp, bytes, adv, left, top)) {
       ++c->stats.sdHits;  // builtin-vector tier shares the counter bucket
-      dbgT1 = 1;
       ++g_pageTiers.t1;
       return true;
     }
@@ -117,7 +110,6 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
     if (bmp && bytes && w <= 72 && h <= 72 &&
         font.injectGlyph(style, cp, w, h, bmp, bytes, adv, left, top)) {
       ++c->stats.pif1Hits;  // embedded-CJK bucket (reuses an existing counter)
-      dbgT2 = 1;
       ++g_pageTiers.t2;
       return true;
     }
@@ -158,7 +150,6 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
         if (font.injectGlyph(style, cp, uint8_t(w), uint8_t(h), packed, uint16_t(n), adv12,
                              int16_t(left), int16_t(top))) {
           if (c) ++c->stats.pif1Hits;
-          dbgT3 = 1;
           ++g_pageTiers.t3;
           return true;
         }
@@ -189,12 +180,6 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   const bool newMiss = c ? c->markMissing(cp) : true;
   if (newMiss) {
     LOG_INF("PFNT", "glyph miss U+%04X (tiers 1-3 all failed; placeholder)", (unsigned)cp);
-    // 41d-6-d1: D2 — which of the three vector/bitmap tiers produced a glyph
-    // for this codepoint, and whether a CJK face existed. All zero + cjkLoaded=0
-    // means the CJK vector layer was never built; all zero + cjkLoaded=1 means
-    // the face exists but has no cmap entry for this cp.
-    LOG_INF("PFNT", "miss U+%04X: t1=%u t2=%u t3=%u cjkLoaded=%u", (unsigned)cp, dbgT1, dbgT2, dbgT3,
-            cjk ? 1u : 0u);
   }
   if (cp >= 0x3400 && cp <= 0x9FFF) {
     if (c) {
@@ -319,9 +304,9 @@ void installInto(TtfEpdFont& pushFont, FallbackContext& ctx, uint8_t cjkPt, cons
   ctx.stats = Stats{};
   ctx.cjkSeen = ctx.cjkMissing = 0;
   ctx.resetMissing();  // S3cPF5: point-size rebuild — re-confirm absences
-  // 41d-6-d3: record the size this chain wants, then resolve it through the
-  // pool so the matching begin/done pair is logged at install time (before the
-  // first page) instead of mid-render. Passing 0 keeps the tier off.
+  // 41d-6-final: record the size this chain wants, then warm the matching face
+  // through the pool at install time (before the first page) instead of on a
+  // mid-render miss. Passing 0 keeps the tier off.
   ctx.cjkPt = cjkPt;
   if (cjkPt != 0) CjkFacePool::instance().faceFor(cjkPt, cjkSrc ? cjkSrc : "push");
   ctx.unavailable = &g_unavailable;

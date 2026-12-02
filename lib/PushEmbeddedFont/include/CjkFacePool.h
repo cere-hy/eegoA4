@@ -25,8 +25,9 @@ class CjkFacePool {
   static CjkFacePool& instance();
 
   // Returns the CJK face for `pt`, building it on first use for that size.
-  // `src` only labels the log line ("push" | "sdcard" | "pool").
-  // The returned pointer stays valid until that slot is evicted or shutdown().
+  // `src` is a retained diagnostic label ("push" | "sdcard" | "pool") kept for
+  // API compatibility. The returned pointer stays valid until that slot is
+  // evicted or shutdown().
   TtfEpdFont* faceFor(uint8_t pt, const char* src);
 
   // Drop every face. Called from SdCardFontSystem teardown.
@@ -48,8 +49,6 @@ class CjkFacePool {
 
   Slot slots_[kSlots];
   uint32_t tick_ = 0;
-  // Reuse is logged once per (pt) so a glyph-dense page cannot flood 115200 baud.
-  uint8_t reuseLoggedPt_ = 0;
 };
 
 }  // namespace pushembedfont

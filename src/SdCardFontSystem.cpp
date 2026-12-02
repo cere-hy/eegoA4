@@ -151,8 +151,8 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
   f->build(" ");
   // 41d-6-d3: the CJK face is no longer built here. The process-wide pool
   // resolves it by point size, so builtin UI, dictionary and definition-card
-  // chains reach the same face. Passing the reader pt only records the size and
-  // emits the `src=sdcard` begin/done pair.
+  // chains reach the same face. Passing the reader pt warms that face here,
+  // before the first page, and records the size for this chain.
   pushembedfont::installInto(*f, pushFallback_, pt, "sdcard");  // PIF1 + SD + CJK + placeholder
   const int id = computeTtfFontId("\x01push_embedded", pt);
   renderer.insertFont(id, f->family());

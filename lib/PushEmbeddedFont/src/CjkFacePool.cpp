@@ -40,11 +40,6 @@ TtfEpdFont* CjkFacePool::faceFor(uint8_t pt, const char* src) {
   for (Slot& s : slots_) {
     if (s.face && s.pt == pt) {
       s.lastUse = tick_;
-      if (reuseLoggedPt_ != pt) {
-        reuseLoggedPt_ = pt;
-        LOG_INF("PFNT", "cjk init reuse=1 src=pool pt=%u tag=0x%08X faces=%d",
-                static_cast<unsigned>(pt), static_cast<unsigned>(BUILTIN_CJK_CONTENT_TAG), liveFaces());
-      }
       return s.face;
     }
   }
@@ -53,13 +48,9 @@ TtfEpdFont* CjkFacePool::faceFor(uint8_t pt, const char* src) {
 
 TtfEpdFont* CjkFacePool::build(uint8_t pt, const char* src) {
   if (!src) src = "pool";
-  LOG_INF("PFNT", "cjk init begin src=%s pt=%u tag=0x%08X", src, static_cast<unsigned>(pt),
-          static_cast<unsigned>(BUILTIN_CJK_CONTENT_TAG));
 
   auto* f = new (std::nothrow) TtfEpdFont();
   if (!f) {
-    LOG_INF("PFNT", "cjk init done src=%s ret=0 num_glyphs=0 num_charmaps=0 fmt=0x00000000 load=0 pt=%u", src,
-            static_cast<unsigned>(pt));
     LOG_ERR("PFNT", "cjk face alloc failed @%upt", static_cast<unsigned>(pt));
     return nullptr;
   }
@@ -69,10 +60,6 @@ TtfEpdFont* CjkFacePool::build(uint8_t pt, const char* src) {
   const size_t cacheBytes = havePsram ? 128 * 1024 : 32 * 1024;
   const uint16_t maxGlyphs = havePsram ? 640 : 256;
   const bool ok = f->load(pt, /*twoBit=*/true, cacheBytes, maxGlyphs);
-
-  const auto d = f->faceDiag();
-  LOG_INF("PFNT", "cjk init done src=%s ret=%u num_glyphs=%u num_charmaps=%u fmt=0x%08X load=%d pt=%u", src,
-          d.ret, d.numGlyphs, d.numCharmaps, d.formatTag, ok ? 1 : 0, static_cast<unsigned>(pt));
 
   if (!ok) {
     delete f;
@@ -98,13 +85,11 @@ TtfEpdFont* CjkFacePool::build(uint8_t pt, const char* src) {
   target->face = f;
   target->pt = pt;
   target->lastUse = ++tick_;
-  reuseLoggedPt_ = pt;
   return f;
 }
 
 void CjkFacePool::shutdown() {
   for (Slot& s : slots_) release(s);
-  reuseLoggedPt_ = 0;
 }
 
 }  // namespace pushembedfont

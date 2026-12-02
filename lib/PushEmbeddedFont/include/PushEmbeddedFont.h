@@ -133,9 +133,9 @@ void setSdFallback(FallbackContext& ctx, TtfEpdFont* font);
 
 // Install the secondary/advance handlers into an embedded TtfEpdFont (call
 // after load()). `ctx` must outlive `pushFont`. `cjkPt` is the point size this
-// face's CJK fallback should resolve to (0 = none); `cjkSrc` labels the log
-// line ("push" | "sdcard"). The pool face is built eagerly so the matching
-// `cjk init begin/done` pair appears before the first page, not mid-render.
+// face's CJK fallback should resolve to (0 = none); `cjkSrc` is a retained
+// diagnostic label ("push" | "sdcard"). The pool face is warmed eagerly at
+// install time, before the first page, rather than on a mid-render miss.
 void installInto(TtfEpdFont& pushFont, FallbackContext& ctx, uint8_t cjkPt = 0, const char* cjkSrc = "push");
 
 // 41d-6-d3 — per-page tier histogram. Counts are process-global because one
