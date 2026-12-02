@@ -2428,6 +2428,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
                                         const int orientedMarginLeft) {
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
+  // 41d-6-d3: page histogram baseline. Counts every fallback-chain resolution
+  // (primary miss → tier①/tier①½/tier②/miss) for THIS page only.
+  pushembedfont::resetPageTiers();
   const int fontId = effectiveReaderFontId();
   ImageBlock::clearRenderFailures();
 
@@ -2500,6 +2503,14 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   renderStatusBar();
   const auto tBwRender = millis();
+  // 41d-6-d3: freeze the histogram here — the grayscale pass re-rasterises the
+  // same glyphs and would otherwise double every counter.
+  const auto pageTiers = pushembedfont::pageTiers();
+  const auto logPageTiers = [&pageTiers]() {
+    LOG_INF("PFNT", "page tiers: t1=%u t2=%u t3=%u miss=%u missU=%u", static_cast<unsigned>(pageTiers.t1),
+            static_cast<unsigned>(pageTiers.t2), static_cast<unsigned>(pageTiers.t3),
+            static_cast<unsigned>(pageTiers.miss), static_cast<unsigned>(pageTiers.missU));
+  };
 
   if (absoluteImageGrayscale) {
     const auto baseMode = cleanImageBasePending ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
@@ -2631,6 +2642,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       renderer.cleanupGrayscaleWithFrameBuffer();
       const auto tEnd = millis();
 
+      logPageTiers();
       LOG_DBG("ERS",
               "Page render (tiled async): prewarm=%lums bw_render=%lums display=%lums gray_render=%lums "
               "wait=%lums gray_write=%lums gray_display=%lums cleanup=%lums total=%lums (planes buffered: %d)",
@@ -2686,6 +2698,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         const auto tCleanup = millis();
 
         const auto tEnd = millis();
+        logPageTiers();
         LOG_DBG("ERS",
                 "Page render (tiled): prewarm=%lums bw_render=%lums display=%lums gray_lsb=%lums "
                 "gray_msb=%lums gray_display=%lums cleanup=%lums total=%lums",
@@ -2724,6 +2737,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       const auto tBwRestore = millis();
 
       const auto tEnd = millis();
+      logPageTiers();
       LOG_DBG("ERS",
               "Page render: prewarm=%lums bw_render=%lums display=%lums bw_store=%lums "
               "gray_lsb=%lums gray_msb=%lums gray_display=%lums bw_restore=%lums total=%lums",
@@ -2731,6 +2745,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
               tGrayMsb - tGrayLsb, tGrayDisplay - tGrayMsb, tBwRestore - tGrayDisplay, tEnd - t0);
     } else {
       const auto tEnd = millis();
+      logPageTiers();
       LOG_DBG("ERS", "Page render: prewarm=%lums bw_render=%lums display=%lums total=%lums", tPrewarm - t0,
               tBwRender - tPrewarm, tDisplay - tBwRender, tEnd - t0);
     }

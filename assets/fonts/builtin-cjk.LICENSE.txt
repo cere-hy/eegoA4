@@ -6,18 +6,30 @@ Upstream    : https://github.com/google/fonts/tree/main/ofl/notosanssc
               file NotoSansSC[wght].ttf, 17,772,300 B,
               sha256 a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da
 Version     : 2.004-H2 (name ID 5)
-Prepared by : fontTools 4.61.1 varLib.instancer wght=400  (drops fvar/gvar;
-              output is a static TrueType face, not a format conversion),
-              then pyftsubset driven by assets/fonts/builtin-cjk.cps.txt.
+Secondary   : Noto Sans (non-CJK sibling, same Adobe/Google OFL lineage) supplies
+              IPA U+0250-02FF only — Noto Sans SC carries 176 IPA codepoints
+              short of the block (ʌ U+028C, ː U+02D0, ʰ U+02B0 absent upstream).
+              https://github.com/google/fonts/tree/main/ofl/notosans
+              NotoSans[wdth,wght].ttf, 2,049,096 B,
+              sha256 bfb7bb691513f12e... (static instance wght=400, wdth=100)
+Prepared by : fontTools 4.61.1 varLib.instancer wght=400 (SC) and
+              wght=400,wdth=100 (Noto Sans) — static TrueType faces, no format
+              conversion; pyftsubset for both parts; fontTools.merge to union
+              the glyf outlines; a final pyftsubset pass drops merge leftovers.
+              Drivers: assets/fonts/builtin-cjk.cps.txt, script
+              assets/fonts/build-builtin-cjk.sh.
 Subset      : GB2312 level-1 (3755 Hanzi, each codepoint enumerated) +
               ASCII U+0020-007E + CJK symbols U+3000-303F +
-              half/fullwidth forms U+FF00-FFEF.
+              half/fullwidth forms U+FF00-FFEF + IPA U+0250-02AF and
+              modifiers U+02B0-02FF.
               Options: --no-hinting --layout-features='' \
                        --drop-tables+=GSUB,GPOS,GDEF,DSIG \
                        --name-IDs='*' --name-languages='*' \
                        --notdef-glyph --notdef-outline
-Result      : 4,138 glyphs, 1,153,560 B, sfntVersion 0x00010000 (glyf/loca),
-              sha256 cfd9bac49b21a2b753aab765564a466c0da2020625b89c10fd8069d2536aad8d
+Result      : 4,330 glyphs, 4,314 cmap entries (16 of the 17 unmapped glyphs are
+              composite components), 1,161,164 B,
+              sfntVersion 0x00010000 (glyf/loca),
+              sha256 1b95083d77b0367e43d1f7f367f5d504522ac8b35dfa7e795f64475ef91e5d2e
 Copyright   : Copyright 2014-2021 Adobe (http://www.adobe.com/), with
               Reserved Font Name 'Source'. Noto is a trademark of Google LLC.
               The copyright and license strings are retained in the subset

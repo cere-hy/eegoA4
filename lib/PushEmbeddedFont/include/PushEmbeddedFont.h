@@ -64,10 +64,12 @@ struct FallbackContext {
   TtfEpdFont* sdFont = nullptr;      // tier ③ (SD font). nullptr disables tier ③.
   TtfEpdFont* builtinFace = nullptr; // tier ① (builtin.ttf vector) for SD-vector faces;
                                      // nullptr for PUSH/FAST (themselves primary).
-  // 41d-6 tier ①½: embedded CJK vector fallback (builtin-cjk.ttf). Rebuilt at the
-  // current reader point size alongside the PUSH face, so CJK follows 14/16pt.
-  // Consulted after tier ① and BEFORE tier ② (PIF1 bitmap) — see secondary().
-  TtfEpdFont* cjkFace = nullptr;
+  // 41d-6-d3 tier ①½: embedded CJK vector fallback (builtin-cjk.ttf). The face
+  // itself now lives in CjkFacePool (process-wide, keyed by point size); this
+  // context only records WHICH size it wants, so any chain — builtin UI,
+  // dictionary, definition card — resolves the same face without per-path
+  // wiring. 0 means "this context has no CJK tier" (host tests / disabled).
+  uint8_t cjkPt = 0;
   Stats stats{};                     // diagnostics (per-face)
   uint32_t cjkSeen = 0;
   uint32_t cjkMissing = 0;
@@ -130,8 +132,24 @@ void installSdVectorFallback(TtfEpdFont& font, FallbackContext& ctx, TtfEpdFont&
 void setSdFallback(FallbackContext& ctx, TtfEpdFont* font);
 
 // Install the secondary/advance handlers into an embedded TtfEpdFont (call
-// after load()). `ctx` must outlive `pushFont`. Idempotent.
-void installInto(TtfEpdFont& pushFont, FallbackContext& ctx);
+// after load()). `ctx` must outlive `pushFont`. `cjkPt` is the point size this
+// face's CJK fallback should resolve to (0 = none); `cjkSrc` labels the log
+// line ("push" | "sdcard"). The pool face is built eagerly so the matching
+// `cjk init begin/done` pair appears before the first page, not mid-render.
+void installInto(TtfEpdFont& pushFont, FallbackContext& ctx, uint8_t cjkPt = 0, const char* cjkSrc = "push");
+
+// 41d-6-d3 — per-page tier histogram. Counts are process-global because one
+// page is drawn by one render pass across several faces (body, status bar, UI
+// fallbacks). Reset at page start, snapshot after the B/W pass, print once.
+struct PageTierCounts {
+  uint32_t t1;     // tier ① builtin.ttf vector produced the glyph
+  uint32_t t2;     // tier ①½ embedded CJK vector produced the glyph
+  uint32_t t3;     // tier ② PIF1 bitmap produced the glyph
+  uint32_t miss;   // all tiers failed (placeholder)
+  uint32_t missU;  // ...of which U+4E00-9FFF
+};
+void resetPageTiers();
+PageTierCounts pageTiers();
 
 // S3c+ global bitmap-font字级回退: wire a global (built-in Noto Sans) font's
 // EpdFontData so a missing codepoint is served per-glyph from tiers ①-③ of the

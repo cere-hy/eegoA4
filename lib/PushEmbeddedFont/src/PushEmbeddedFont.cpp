@@ -9,6 +9,7 @@
 
 #include "Pif1Codec.h"
 #include "FallbackChain.h"
+#include "CjkFacePool.h"
 
 #include <algorithm>
 #include <atomic>
@@ -33,6 +34,10 @@ Pif1Reader* g_reader = nullptr;
 // One-shot CJK-unavailable notice flag, queried by the reader UI. The per-face
 // fallback ctx writes through `unavailable`, so PUSH/FAST share this signal.
 std::atomic<bool> g_unavailable{false};
+
+// 41d-6-d3: per-page tier histogram. Only the render task calls secondary()
+// (RenderLock serialises build + render), so plain counters are enough.
+PageTierCounts g_pageTiers{};
 
 // File-static decompressor (~8.3KB) — see S3c P0 stack-overflow fix.
 static tinfl_decompressor g_inflateState;
@@ -70,7 +75,13 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   // tier ④ is known to have NO source; re-running builtin/PIF1/SD rasterising
   // on every occurrence (and every page) was the super-linear built-in cost.
   // Return straight to the placeholder path — no chain, no log.
-  if (c && c->isMissing(cp)) return false;
+  if (c && c->isMissing(cp)) {
+    // 41d-6-d3: a repeated placeholder still counts on this page, otherwise a
+    // page whose every occurrence is a cached miss would report miss=0.
+    ++g_pageTiers.miss;
+    if (cp >= 0x4E00 && cp <= 0x9FFF) ++g_pageTiers.missU;
+    return false;
+  }
 
   // S3c-plus2 tier ①: builtin.ttf VECTOR glyph, for SD-vector faces only.
   // `rasterizedBitmap` uses builtinFace's OWN cmap and does NOT call its
@@ -83,6 +94,7 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
         font.injectGlyph(style, cp, w, h, bmp, bytes, adv, left, top)) {
       ++c->stats.sdHits;  // builtin-vector tier shares the counter bucket
       dbgT1 = 1;
+      ++g_pageTiers.t1;
       return true;
     }
   }
@@ -95,13 +107,18 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   // and a primary face that lacks it gets a smooth vector here before the dot
   // matrix. Bold (style 1) is synthesized inside FtFont via FT_Outline_Embolden
   // (weight=700 on a Regular-only source), so 14pt bold-able → 14pt faux-bold.
-  if (c && c->cjkFace) {
+  // 41d-6-d3: the face is resolved from the process-wide pool by point size.
+  // Every chain (builtin UI, dictionary, definition card) reaches it without
+  // per-path wiring; cjkPt==0 keeps the tier off for host tests.
+  TtfEpdFont* cjk = (c != nullptr && c->cjkPt != 0) ? CjkFacePool::instance().faceFor(c->cjkPt, "pool") : nullptr;
+  if (cjk) {
     uint8_t w = 0, h = 0; uint16_t bytes = 0; int32_t adv = 0; int16_t left = 0, top = 0;
-    const uint8_t* bmp = c->cjkFace->rasterizedBitmap(cp, w, h, bytes, adv, left, top, style < 4 ? style : 0);
+    const uint8_t* bmp = cjk->rasterizedBitmap(cp, w, h, bytes, adv, left, top, style < 4 ? style : 0);
     if (bmp && bytes && w <= 72 && h <= 72 &&
         font.injectGlyph(style, cp, w, h, bmp, bytes, adv, left, top)) {
       ++c->stats.pif1Hits;  // embedded-CJK bucket (reuses an existing counter)
       dbgT2 = 1;
+      ++g_pageTiers.t2;
       return true;
     }
   }
@@ -142,6 +159,7 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
                              int16_t(left), int16_t(top))) {
           if (c) ++c->stats.pif1Hits;
           dbgT3 = 1;
+          ++g_pageTiers.t3;
           return true;
         }
       }
@@ -166,6 +184,8 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   // short-circuit at the top of this function (no chain, no log). Track CJK
   // miss ratio so a wildly unsupported doc can show the ASCII notice once.
   if (c) ++c->stats.misses;
+  ++g_pageTiers.miss;
+  if (cp >= 0x4E00 && cp <= 0x9FFF) ++g_pageTiers.missU;
   const bool newMiss = c ? c->markMissing(cp) : true;
   if (newMiss) {
     LOG_INF("PFNT", "glyph miss U+%04X (tiers 1-3 all failed; placeholder)", (unsigned)cp);
@@ -174,7 +194,7 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
     // means the CJK vector layer was never built; all zero + cjkLoaded=1 means
     // the face exists but has no cmap entry for this cp.
     LOG_INF("PFNT", "miss U+%04X: t1=%u t2=%u t3=%u cjkLoaded=%u", (unsigned)cp, dbgT1, dbgT2, dbgT3,
-            c && c->cjkFace ? 1u : 0u);
+            cjk ? 1u : 0u);
   }
   if (cp >= 0x3400 && cp <= 0x9FFF) {
     if (c) {
@@ -208,7 +228,8 @@ bool advanceOnly(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font, uint16
   // 41d-6 tier ①½: embedded CJK vector advance — measure-only, same face and
   // point size as the draw path, so line breaking uses the vector advance (no
   // rasterize). Must stay in lock-step with secondary(): same tier position.
-  if (c && c->cjkFace && c->cjkFace->primaryAdvanceOnly(cp, style < 4 ? style : 0, adv12_4)) return true;
+  TtfEpdFont* cjk = (c != nullptr && c->cjkPt != 0) ? CjkFacePool::instance().faceFor(c->cjkPt, "pool") : nullptr;
+  if (cjk && cjk->primaryAdvanceOnly(cp, style < 4 ? style : 0, adv12_4)) return true;
   // Tier ②: PIF1 Han bitmap — advance straight from record[4].
   if (g_reader) {
     const int px = pif1PxFromEmPx(font.family().getSizeInPixels());
@@ -281,7 +302,7 @@ void installSdVectorFallback(TtfEpdFont& font, FallbackContext& ctx, TtfEpdFont&
   font.setAdvanceHandler(&advanceOnly, &ctx);
 }
 
-void installInto(TtfEpdFont& pushFont, FallbackContext& ctx) {
+void installInto(TtfEpdFont& pushFont, FallbackContext& ctx, uint8_t cjkPt, const char* cjkSrc) {
   if (!g_reader) {
     const size_t viewSize = uihanzi_bin_end - uihanzi_bin_start;
     g_view = Pif1View{uihanzi_bin_start, viewSize};
@@ -298,6 +319,11 @@ void installInto(TtfEpdFont& pushFont, FallbackContext& ctx) {
   ctx.stats = Stats{};
   ctx.cjkSeen = ctx.cjkMissing = 0;
   ctx.resetMissing();  // S3cPF5: point-size rebuild — re-confirm absences
+  // 41d-6-d3: record the size this chain wants, then resolve it through the
+  // pool so the matching begin/done pair is logged at install time (before the
+  // first page) instead of mid-render. Passing 0 keeps the tier off.
+  ctx.cjkPt = cjkPt;
+  if (cjkPt != 0) CjkFacePool::instance().faceFor(cjkPt, cjkSrc ? cjkSrc : "push");
   ctx.unavailable = &g_unavailable;
   g_unavailable.store(false, std::memory_order_release);
   pushFont.setSecondaryHandler(&secondary, &ctx);
@@ -317,5 +343,11 @@ Stats stats() {
   // it, so expose a neutral snapshot here (host tests use the algorithm header).
   return Stats{};
 }
+
+// 41d-6-d3: page histogram plumbing. The reader resets at page start, snapshots
+// after the B/W pass (the gray pass re-rasterises and would double-count), and
+// prints the snapshot next to its "Page render" timing line.
+void resetPageTiers() { g_pageTiers = PageTierCounts{}; }
+PageTierCounts pageTiers() { return g_pageTiers; }
 
 }  // namespace pushembedfont

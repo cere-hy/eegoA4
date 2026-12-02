@@ -6,6 +6,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <PushEmbeddedFont.h>
+#include <CjkFacePool.h>
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -57,7 +58,11 @@ int computeTtfFontId(const char* familyName, uint8_t pointSize) {
 // can be constructed/destroyed. (Declared in the header where it is only
 // forward-declared.)
 SdCardFontSystem::SdCardFontSystem() = default;
-SdCardFontSystem::~SdCardFontSystem() = default;
+SdCardFontSystem::~SdCardFontSystem() {
+  // 41d-6-d3: the CJK faces are process-wide now; release them with the font
+  // system so a reader-activity exit never leaves a face holding PSRAM.
+  pushembedfont::CjkFacePool::instance().shutdown();
+}
 
 namespace {
 
@@ -93,7 +98,7 @@ void SdCardFontSystem::refreshSdVectorFallback() {
   // is the embedded builtin face (pushTtf_). Tier③ deliberately unset.
   if (ttf_ && pushTtf_) {
     pushembedfont::installSdVectorFallback(*ttf_, sdTtfFallback_, *pushTtf_);
-    sdTtfFallback_.cjkFace = pushCjk_.get();  // 41d-6: CJK vector tier ①½
+    sdTtfFallback_.cjkPt = pushPt_;  // 41d-6-d3: size only; face comes from the pool
     // 000-40b B-3: size variants of the same face need the identical chain.
     // Slot index == position in ttfVariants_; erase() shifts positions, so every
     // path that mutates the list re-runs this to keep ctx<->font in step.
@@ -101,7 +106,7 @@ void SdCardFontSystem::refreshSdVectorFallback() {
     for (size_t i = 0; i < n; ++i) {
       if (ttfVariants_[i].font) {
         pushembedfont::installSdVectorFallback(*ttfVariants_[i].font, sdVariantCtx_[i], *pushTtf_);
-        sdVariantCtx_[i].cjkFace = pushCjk_.get();  // 41d-6
+        sdVariantCtx_[i].cjkPt = pushPt_;  // 41d-6-d3
       }
     }
   }
@@ -144,7 +149,11 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
     return 0;
   }
   f->build(" ");
-  pushembedfont::installInto(*f, pushFallback_);  // install PIF1 + SD + placeholder secondary
+  // 41d-6-d3: the CJK face is no longer built here. The process-wide pool
+  // resolves it by point size, so builtin UI, dictionary and definition-card
+  // chains reach the same face. Passing the reader pt only records the size and
+  // emits the `src=sdcard` begin/done pair.
+  pushembedfont::installInto(*f, pushFallback_, pt, "sdcard");  // PIF1 + SD + CJK + placeholder
   const int id = computeTtfFontId("\x01push_embedded", pt);
   renderer.insertFont(id, f->family());
   renderer.registerTtfFont(id, f.get());
@@ -154,59 +163,16 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
   pushFontId_ = id;
   pushPt_ = pt;
 
-  // 41d-6: build/refresh the embedded CJK vector fallback face at the SAME pt.
-  // Smaller cache than the main face — CJK only serves fallback glyphs (user's
-  // primary face has the common ones), so 128 KB / 640 glyphs keeps PSRAM
-  // headroom while still caching hot misses. Rebuilt on every point-size change,
-  // exactly like pushTtf_, which is what makes 14pt-text→14pt-CJK work.
+  // 41d-6-d1 (diagnostic-only): D3 — FreeType module inventory, once at
+  // startup (after the first face init has created the shared library).
   {
-    pushCjk_.reset();
-    pushCjkPt_ = 0;
-    auto cf = makeUniqueNoThrow<TtfEpdFont>();
-    if (cf) {
-      cf->addResidentSource(TtfEpdFont::Regular, pushembedfont::builtinCjkData(),
-                            static_cast<uint32_t>(pushembedfont::builtinCjkLen()));
-      const size_t cjkCache = havePsram ? 128 * 1024 : 32 * 1024;
-      const uint16_t cjkMax = havePsram ? 640 : 256;
-      const bool cjkOk = cf->load(pt, /*twoBit=*/true, cjkCache, cjkMax);
-
-      // 41d-6-d1 (diagnostic-only): D1 — face creation result straight from
-      // the live FT_Face. formatTag is the sfnt tag: 0x4F54544F='OTTO'(CFF),
-      // 0x00010000='true'/'glyf'(TrueType). Dump once per pt attempt.
-      {
-        const auto d = cf->faceDiag();
-        const uint32_t tag = d.formatTag;
-        const char tag4[5] = {static_cast<char>(tag >> 24), static_cast<char>(tag >> 16),
-                              static_cast<char>(tag >> 8), static_cast<char>(tag), '\0'};
-        const bool tagPrintable = tag >= 0x20202020u && tag <= 0x7E7E7E7Eu;
-        LOG_INF("PFNT", "cjk face: ret=%u num_glyphs=%u num_charmaps=%u format=%s(0x%08X) load=%d pt=%u",
-                d.ret, d.numGlyphs, d.numCharmaps, tagPrintable ? tag4 : "----", tag, cjkOk ? 1 : 0,
-                static_cast<unsigned>(pt));
-      }
-
-      if (cjkOk) {
-        cf->build("\xE5\x95\x8A");  // "啊" — first GB2312-L1 glyph, warms the path
-        pushCjk_ = std::move(cf);
-        pushCjkPt_ = pt;
-        LOG_INF("SDFS", "builtin-cjk face ready @%upt (%u B, %u glyphs)", pt,
-                (unsigned)pushembedfont::builtinCjkLen(), (unsigned)cjkMax);
-      } else {
-        LOG_ERR("SDFS", "builtin-cjk load failed @%upt", pt);
-      }
-    }
-
-    // 41d-6-d1 (diagnostic-only): D3 — FreeType module inventory, once at
-    // startup (after the first face init has created the shared library).
-    {
-      static bool s_freetypeDiagLogged = false;
-      if (!s_freetypeDiagLogged) {
-        s_freetypeDiagLogged = true;
-        const auto ld = TtfEpdFont::libraryDiag();
-        LOG_INF("PFNT", "freetype: CFF=%u TTF=%u version=%u.%u.%u", ld.cff, ld.ttf, ld.major, ld.minor, ld.patch);
-      }
+    static bool s_freetypeDiagLogged = false;
+    if (!s_freetypeDiagLogged) {
+      s_freetypeDiagLogged = true;
+      const auto ld = TtfEpdFont::libraryDiag();
+      LOG_INF("PFNT", "freetype: CFF=%u TTF=%u version=%u.%u.%u", ld.cff, ld.ttf, ld.major, ld.minor, ld.patch);
     }
   }
-  pushFallback_.cjkFace = pushCjk_.get();
 
   // S3c+ global fallback: point the stable holder at the live embedded face so
   // built-in Noto Sans can serve CJK misses from tiers ①-③. Updated on every
@@ -419,8 +385,10 @@ void SdCardFontSystem::setupBuiltinUiFallbacks(GfxRenderer& renderer) {
     f->build(" ");
     // Own ctx per variant: builtinFace=nullptr (this face IS the builtin
     // primary), sdFont=nullptr (tier③ off — the string-level chain already
-    // tried the user's SD font in tier② before reaching here).
-    pushembedfont::installInto(*f, builtinUiCtx_[i]);
+    // tried the user's SD font in tier② before reaching here). 41d-6-d3: the
+    // CJK tier size is recorded here too, so UI strings (dictionary heads,
+    // definition cards, IPA in them) resolve the same vector face.
+    pushembedfont::installInto(*f, builtinUiCtx_[i], ui.pointSize, "push");
     const int id = computeTtfFontId((std::string("\x01builtin_ui") + char(ui.pointSize)).c_str(), ui.pointSize);
     renderer.insertFont(id, f->family());
     renderer.registerTtfFont(id, f.get());
