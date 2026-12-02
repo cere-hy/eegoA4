@@ -85,9 +85,10 @@
 ## 六 · 远端（如实）
 
 - 带 token 推送 `b2b-work` 与 tag `41d-6-final`、`41d-4-final`、`f3b`、`41d-4`、`41d-6` → **HTTP 403**（`x-oauth-scopes` 为空，无写权限）。
-- 离线 bundle：`/workspace/b2b-work_41d-6-final_20261202.bundle`（109 MB）。
-- 恢复演练通过：clone 后 `b2b-work` HEAD=`9c7e4ce8`，五个 tag 齐全（`41d-6-final`、`41d-4-final`、`f3b`、`41d-4`、`41d-6`）。
-- 待有效写权限到位后：`git fetch <bundle> 'refs/heads/*:refs/remotes/origin/*'` 或直接 `git push origin b2b-work 41d-6-final 41d-4-final f3b 41d-4 41d-6`。
+- 离线 bundle：`/workspace/b2b-work_41d-6-final_20261202.bundle`（**1.6 MB，增量式**，prerequisite `8d632610…`）。
+- **bundle 体积异常已查明并修正**：首版 109 MB。`git verify-pack -v` 对象级取证确认大对象均为仓库历史固有：`spiflash_backup.tar.xz` 7.45 MB、`stuck_on_biscuit.jpg` 5.43 MB、`cover.jpg` 2.30 MB、多张 wifi/对比 jpeg、`hyph-de.trie.h` 多版本、`builtin-cjk.ttf` 1.16 MB；引入 commit 是上游老提交（`f39d35d7`、`5ed2fe39`…），**非本轮误入**。f3b（753 KB）/ d3（1.59 MB）bundle 头部都带 `-8d632610…` prerequisite，是增量包；首版 final bundle 误用全量 `git bundle create … <refs>` 才把完整历史打包进去。已按 d3 方式用 `^8d632610` 重建，体积回到 1.6 MB，`git bundle verify` 通过，六个 ref 齐全。
+- 恢复演练通过：以含 prerequisite 的仓库为基 fetch bundle，`b2b-work` HEAD=`0446c63d`，五个 tag 齐全（`41d-6-final`、`41d-4-final`、`f3b`、`41d-4`、`41d-6`）。
+- 待有效写权限到位后：`git push origin b2b-work 41d-6-final 41d-4-final f3b 41d-4 41d-6` 一次推完；bundle 仅作离线备份，恢复前需目标仓库先有 prerequisite `8d632610`。
 
 ## 七 · 回退
 
