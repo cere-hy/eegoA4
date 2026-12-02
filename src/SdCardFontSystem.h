@@ -175,6 +175,12 @@ class SdCardFontSystem {
   std::unique_ptr<TtfEpdFont> pushTtf_;
   int pushFontId_ = 0;
   uint8_t pushPt_ = 0;
+  // 41d-6: embedded CJK vector fallback face (builtin-cjk.ttf). Rebuilt at the
+  // SAME point size as pushTtf_ so Chinese follows 14/16pt automatically. Not
+  // registered as a render font — it only supplies glyphs via the fallback chain
+  // (FallbackContext::cjkFace) and its advance for line breaking.
+  std::unique_ptr<TtfEpdFont> pushCjk_;
+  uint8_t pushCjkPt_ = 0;
   // S3c+ per-face fallback state: tier③ points at the active SD (LXGW) face.
   // Lives as long as this system, so handler ctx never dangles before unload.
   pushembedfont::FallbackContext pushFallback_;

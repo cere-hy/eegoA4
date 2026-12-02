@@ -55,7 +55,6 @@ extern "C" void push_test_set_fail_point(int p);  // 000-39b1a-t: test-only, def
 #include "WifiTransferMode.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
-#include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
@@ -740,13 +739,11 @@ void setup() {
   const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
                                 gpio.verifyPowerButtonWakeup();
 
-  // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
-  // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
-  const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
-                                                                                     : MappedInputManager::Button::Up;
-  // The Picco has no second app slot to flash into (partitions_picco.csv).
-  const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
-                                    !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
+  // 41d-6: recovery-firmware boot entry removed together with OTA. The old
+  // "hold POWER + UP/DOWN at reset to enter SD firmware picker" path existed
+  // only to reflash; with OTA/dual-slot gone the SD flasher has nothing to
+  // write into, so the whole hatch is gone. Recovery now relies on serial
+  // esptool (the only reliable path anyway). boot_mode nvs key stays harmless.
 
   halTiltSensor.begin();
   halClock.begin();
@@ -771,11 +768,6 @@ void setup() {
   APP_STATE.loadFromFile();
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
-
-  if (recoveryFirmwareMode) {
-    LOG_INF("MAIN", "Recovery firmware mode (%s + POWER held at boot)",
-            (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN" : "UP");
-  }
 
   // Touch boards default the reader menu to the toolbar overlay instead of the
   // full-screen list. Seeded before the load: fromJson() falls back to the
@@ -942,10 +934,6 @@ void setup() {
     // The SD/font setup above still ran so the WebServer UI can render.
     LOG_INF("MAIN", "WiFi-transfer boot: entering CrossPointWebServer directly");
     activityManager.goToJoinNetwork();
-  } else if (recoveryFirmwareMode) {
-    // Skip normal home/reader routing: jump straight into the SD firmware picker.
-    activityManager.replaceActivity(
-        std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInputManager, /*recoveryMode=*/true));
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();

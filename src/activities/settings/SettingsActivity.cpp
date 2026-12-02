@@ -28,9 +28,7 @@
 #include "LanguageSelectActivity.h"
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
-#include "OtaUpdateActivity.h"
 #include "SdCardFontSystem.h"
-#include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
@@ -211,14 +209,9 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Network, StrId::STR_USB_DRIVE, SettingAction::UsbDrive);
 #endif
 
-  // OTA fetches this board's own release asset (see OtaUpdater); boards whose
-  // asset isn't published yet just report no update available. The Picco's
-  // stock layout has one app slot (partitions_picco.csv), so it cannot update
-  // itself either way.
-  if (!BoardConfig::isPicco()) {
-    addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
-    addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
-  }
+  // 41d-6: OTA abolished — "Check for Updates" and "SD Card Firmware Update"
+  // entries removed. The SettingAction enum values + switch cases remain
+  // compiled (no enum reordering); no rows add them, so they are unreachable.
   addAction(SettingsSection::General, StrId::STR_DISPLAY_REFRESH, SettingAction::DisplayRefresh);
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   // 000-41b-1: A4-only waveform probe row. Uses STR_NONE_OPT as a placeholder
@@ -488,12 +481,8 @@ void SettingsActivity::toggleSelectedSetting() {
         requestUpdate();
         break;
       }
-      case SettingAction::CheckForUpdates:
-        startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::SdFirmwareUpdate:
-        startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
-        break;
+      // 41d-6: CheckForUpdates / SdFirmwareUpdate cases removed — entries gone.
+      // Enum values remain compiled; no menu row produces them.
       // b65-s3c-pf9j: DownloadFonts case removed — entry gone.
       // Enum value + FontDownloadActivity remain compiled; no enum reordering.
       case SettingAction::TextSettings:

@@ -5,8 +5,13 @@ B1 归档脚本 —— 四段 merge 成 factory 刷机包 + 逐字节 selfcheck�
 分段布局（ESP32-S3, 16MB, 与 partitions.csv 一致）：
     bootloader  0x0000   .pio/build/eego_a4/bootloader.bin
     partitions  0x8000   .pio/build/eego_a4/partition_table.bin
-    otadata     0xE000   <framework>/tools/partitions/boot_app0.bin
     app         0x10000  .pio/build/eego_a4/firmware.bin
+
+41d-6: OTA abolished — no otadata segment, no boot_app0.bin. The gap between
+partition table end and app (incl. old otadata hole 0xE000..0x10000) is filled
+with 0xFF, which is why a full write_flash 0x0 factory.bin also erases the nvs
+region at 0x9000. A segment-wise flash (bootloader@0x0 / partitions@0x8000 /
+app@0x10000) skips 0x9000 and preserves nvs; see the flash guide.
 
 数账：factory.bin - app.bin 恒为 65536 字节 (0x10000)。
 
@@ -43,7 +48,7 @@ def die(msg):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build-dir", required=True, help=".pio/build/eego_a4")
-    ap.add_argument("--boot-app0", required=True, help="path to boot_app0.bin")
+    ap.add_argument("--boot-app0", default=None, help="(unused, kept for CLI compat; 41d-6 drops the otadata segment)")
     ap.add_argument("--out", required=True, help="output firmware.factory.bin path")
     ap.add_argument("--manifest", required=True, help="output MANIFEST.json path")
     ap.add_argument("--source-date-epoch", default=os.environ.get("SOURCE_DATE_EPOCH", ""),
@@ -53,7 +58,6 @@ def main():
     segs = {
         "bootloader": (os.path.join(args.build_dir, "bootloader.bin"), BOOTLOADER_OFF),
         "partitions": (os.path.join(args.build_dir, "partitions.bin"), PARTITIONS_OFF),
-        "otadata": (args.boot_app0, OTADATA_OFF),
         "app": (os.path.join(args.build_dir, "firmware.bin"), APP_OFF),
     }
     for name, (path, _) in segs.items():
@@ -63,7 +67,7 @@ def main():
     # 按偏移顺序拼接，段间用 0xFF 填充（Flash 擦除态）
     blob = bytearray()
     placed = []
-    for name in ("bootloader", "partitions", "otadata", "app"):
+    for name in ("bootloader", "partitions", "app"):
         path, off = segs[name]
         data = open(path, "rb").read()
         if len(blob) < off:
@@ -109,7 +113,7 @@ def main():
         "factory_sha256": sha256(args.out),
         "source_date_epoch": args.source_date_epoch,
         "segments": placed,
-        "selfcheck": "PASS (byte-cmp + sha256, all 4 segments)",
+        "selfcheck": "PASS (byte-cmp + sha256, all 3 segments)",
     }
     with open(args.manifest, "w") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)

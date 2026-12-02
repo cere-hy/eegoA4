@@ -80,6 +80,24 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
     }
   }
 
+  // 41d-6 tier ①½: embedded CJK vector (builtin-cjk.ttf), FreeType raster at the
+  // current reader point size — the SAME TtfEpdFont quantiser (96/128/160) and
+  // PSRAM residency as builtin.ttf, so Chinese grey matches Latin. Inserted
+  // AFTER tier ① (user's primary vector) and BEFORE tier ② (PIF1 bitmap): a
+  // user-chosen SD serif that already has the glyph never reaches secondary(),
+  // and a primary face that lacks it gets a smooth vector here before the dot
+  // matrix. Bold (style 1) is synthesized inside FtFont via FT_Outline_Embolden
+  // (weight=700 on a Regular-only source), so 14pt bold-able → 14pt faux-bold.
+  if (c && c->cjkFace) {
+    uint8_t w = 0, h = 0; uint16_t bytes = 0; int32_t adv = 0; int16_t left = 0, top = 0;
+    const uint8_t* bmp = c->cjkFace->rasterizedBitmap(cp, w, h, bytes, adv, left, top, style < 4 ? style : 0);
+    if (bmp && bytes && w <= 72 && h <= 72 &&
+        font.injectGlyph(style, cp, w, h, bmp, bytes, adv, left, top)) {
+      ++c->stats.pif1Hits;  // embedded-CJK bucket (reuses an existing counter)
+      return true;
+    }
+  }
+
   // Tier ②: PIF1 Han bitmap.
   if (g_reader) {
     uint8_t rec[kPif1Record];
@@ -170,6 +188,10 @@ bool advanceOnly(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font, uint16
   // advanceHandler_ — so it cannot recurse back into this SD face's chain.
   // It also never rasterizes, preserving advance-only (zero-rasterize measure).
   if (c && c->builtinFace && c->builtinFace->primaryAdvanceOnly(cp, style < 4 ? style : 0, adv12_4)) return true;
+  // 41d-6 tier ①½: embedded CJK vector advance — measure-only, same face and
+  // point size as the draw path, so line breaking uses the vector advance (no
+  // rasterize). Must stay in lock-step with secondary(): same tier position.
+  if (c && c->cjkFace && c->cjkFace->primaryAdvanceOnly(cp, style < 4 ? style : 0, adv12_4)) return true;
   // Tier ②: PIF1 Han bitmap — advance straight from record[4].
   if (g_reader) {
     const int px = pif1PxFromEmPx(font.family().getSizeInPixels());

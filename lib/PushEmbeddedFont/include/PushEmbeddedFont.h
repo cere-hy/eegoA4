@@ -31,9 +31,14 @@ extern const uint8_t builtin_ttf_start[] asm("_binary_assets_fonts_builtin_ttf_s
 extern const uint8_t builtin_ttf_end[] asm("_binary_assets_fonts_builtin_ttf_end");
 extern const uint8_t uihanzi_bin_start[] asm("_binary_assets_fonts_ui_hanzi_bin_start");
 extern const uint8_t uihanzi_bin_end[] asm("_binary_assets_fonts_ui_hanzi_bin_end");
+// 41d-6: independent Simplified-Chinese vector fallback (Noto Sans SC subset).
+extern const uint8_t builtin_cjk_ttf_start[] asm("_binary_assets_fonts_builtin_cjk_ttf_start");
+extern const uint8_t builtin_cjk_ttf_end[] asm("_binary_assets_fonts_builtin_cjk_ttf_end");
 
 inline size_t builtinTtfLen() { return size_t(builtin_ttf_end - builtin_ttf_start); }
 inline const uint8_t* builtinTtfData() { return builtin_ttf_start; }
+inline size_t builtinCjkLen() { return size_t(builtin_cjk_ttf_end - builtin_cjk_ttf_start); }
+inline const uint8_t* builtinCjkData() { return builtin_cjk_ttf_start; }
 
 // Diagnostics counters (reset on each install).
 struct Stats {
@@ -59,6 +64,10 @@ struct FallbackContext {
   TtfEpdFont* sdFont = nullptr;      // tier ③ (SD font). nullptr disables tier ③.
   TtfEpdFont* builtinFace = nullptr; // tier ① (builtin.ttf vector) for SD-vector faces;
                                      // nullptr for PUSH/FAST (themselves primary).
+  // 41d-6 tier ①½: embedded CJK vector fallback (builtin-cjk.ttf). Rebuilt at the
+  // current reader point size alongside the PUSH face, so CJK follows 14/16pt.
+  // Consulted after tier ① and BEFORE tier ② (PIF1 bitmap) — see secondary().
+  TtfEpdFont* cjkFace = nullptr;
   Stats stats{};                     // diagnostics (per-face)
   uint32_t cjkSeen = 0;
   uint32_t cjkMissing = 0;

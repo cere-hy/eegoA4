@@ -106,3 +106,30 @@ echo ""
 echo "// builtin.ttf content tag (FNV-1a-64 low 32 bits). Regenerated with this script;"
 echo "// changing assets/fonts/builtin.ttf without rerunning it lets stale section caches pass."
 echo "#define BUILTIN_TTF_CONTENT_TAG ${BUILTIN_TTF_TAG}"
+
+# ── builtin-cjk.ttf content tag (41d-6) ──────────────────────────────────
+# The embedded CJK vector fallback's glyph advances feed line breaking, so
+# swapping the subset changes pagination. Mix its bytes into computeTtfFontId
+# exactly like builtin.ttf, so a swap triggers one legitimate full cache rebuild
+# (F3 semantics). Same FNV-1a-64 low-32-bit recipe. 0 = feature off (file absent).
+BUILTIN_CJK="../../../assets/fonts/builtin-cjk.ttf"
+if [ -f "$BUILTIN_CJK" ]; then
+  BUILTIN_CJK_TAG=$(python3 - "$BUILTIN_CJK" <<'PY'
+import sys
+h = 0xcbf29ce484222325
+with open(sys.argv[1], "rb") as f:
+    for b in f.read():
+        h ^= b
+        h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+print("0x%08Xu" % (h & 0xFFFFFFFF))
+PY
+)
+else
+  echo "WARNING [build-font-ids.sh]: $BUILTIN_CJK missing; content tag = 0 (feature off)" >&2
+  BUILTIN_CJK_TAG="0x00000000u"
+fi
+
+echo ""
+echo "// builtin-cjk.ttf content tag (FNV-1a-64 low 32 bits). Mixing it into"
+echo "// computeTtfFontId invalidates section caches once when the CJK subset changes."
+echo "#define BUILTIN_CJK_CONTENT_TAG ${BUILTIN_CJK_TAG}"

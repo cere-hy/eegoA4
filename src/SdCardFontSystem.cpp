@@ -38,6 +38,13 @@ int computeTtfFontId(const char* familyName, uint8_t pointSize) {
   hash ^= static_cast<uint32_t>(BUILTIN_TTF_CONTENT_TAG);
   hash *= 16777619u;
 #endif
+#if defined(BUILTIN_CJK_CONTENT_TAG) && BUILTIN_CJK_CONTENT_TAG != 0u
+  // 41d-6: the embedded CJK fallback's glyph advances feed line breaking, so a
+  // subset swap must rebuild section caches once — same rationale as builtin.ttf,
+  // mixed in before the salt so it stays uniform with the other steps.
+  hash ^= static_cast<uint32_t>(BUILTIN_CJK_CONTENT_TAG);
+  hash *= 16777619u;
+#endif
   hash ^= 0x54544600u;  // "TTF\0" salt to avoid colliding with cpfont ids
   const int id = static_cast<int>(hash);
   return id != 0 ? id : 1;
@@ -86,6 +93,7 @@ void SdCardFontSystem::refreshSdVectorFallback() {
   // is the embedded builtin face (pushTtf_). Tier③ deliberately unset.
   if (ttf_ && pushTtf_) {
     pushembedfont::installSdVectorFallback(*ttf_, sdTtfFallback_, *pushTtf_);
+    sdTtfFallback_.cjkFace = pushCjk_.get();  // 41d-6: CJK vector tier ①½
     // 000-40b B-3: size variants of the same face need the identical chain.
     // Slot index == position in ttfVariants_; erase() shifts positions, so every
     // path that mutates the list re-runs this to keep ctx<->font in step.
@@ -93,6 +101,7 @@ void SdCardFontSystem::refreshSdVectorFallback() {
     for (size_t i = 0; i < n; ++i) {
       if (ttfVariants_[i].font) {
         pushembedfont::installSdVectorFallback(*ttfVariants_[i].font, sdVariantCtx_[i], *pushTtf_);
+        sdVariantCtx_[i].cjkFace = pushCjk_.get();  // 41d-6
       }
     }
   }
@@ -144,6 +153,34 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
   pushTtf_ = std::move(f);
   pushFontId_ = id;
   pushPt_ = pt;
+
+  // 41d-6: build/refresh the embedded CJK vector fallback face at the SAME pt.
+  // Smaller cache than the main face — CJK only serves fallback glyphs (user's
+  // primary face has the common ones), so 128 KB / 640 glyphs keeps PSRAM
+  // headroom while still caching hot misses. Rebuilt on every point-size change,
+  // exactly like pushTtf_, which is what makes 14pt-text→14pt-CJK work.
+  {
+    pushCjk_.reset();
+    pushCjkPt_ = 0;
+    auto cf = makeUniqueNoThrow<TtfEpdFont>();
+    if (cf) {
+      cf->addResidentSource(TtfEpdFont::Regular, pushembedfont::builtinCjkData(),
+                            static_cast<uint32_t>(pushembedfont::builtinCjkLen()));
+      const size_t cjkCache = havePsram ? 128 * 1024 : 32 * 1024;
+      const uint16_t cjkMax = havePsram ? 640 : 256;
+      if (cf->load(pt, /*twoBit=*/true, cjkCache, cjkMax)) {
+        cf->build("\xE5\x95\x8A");  // "啊" — first GB2312-L1 glyph, warms the path
+        pushCjk_ = std::move(cf);
+        pushCjkPt_ = pt;
+        LOG_INF("SDFS", "builtin-cjk face ready @%upt (%u B, %u glyphs)", pt,
+                (unsigned)pushembedfont::builtinCjkLen(), (unsigned)cjkMax);
+      } else {
+        LOG_ERR("SDFS", "builtin-cjk load failed @%upt", pt);
+      }
+    }
+  }
+  pushFallback_.cjkFace = pushCjk_.get();
+
   // S3c+ global fallback: point the stable holder at the live embedded face so
   // built-in Noto Sans can serve CJK misses from tiers ①-③. Updated on every
   // point-size rebuild; cleared on teardown below.
