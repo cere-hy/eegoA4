@@ -94,6 +94,15 @@ bool canNotifyScene();
 // sink can also emit an explicit failure status. No-op when no link/subscribe.
 bool sendStatusFrame(const uint8_t* frame, size_t len);
 
+// 34-remoteproto: notify a 24-byte remote-control frame (0x50 0x52 / op 0x1F)
+// up the same STATUS(..13) NOTIFY characteristic. Uses the SAME independent-mbuf
+// mechanism as sendSceneFrame (ble_gattc_notify_custom, one mbuf per frame) but
+// is a SEPARATE entry: it deliberately does NOT call sendStatusFrame (which has
+// the PAS_ST_MAX=16 length gate), does NOT touch s_last_status, and does NOT
+// schedule any re-send. Fire-and-forget; returns true when the notify was
+// queued. No-op when no link/CCCD subscribe. Caller owns the frame buffer.
+bool sendRemoteFrame(const uint8_t* frame, size_t len);
+
 // ---- b65-s3c-pf9c FUNCTIONAL: WiFi/BLE time-division (stop + safe resume) ---
 // The pf9c private NimBLE patch makes nimble_port_stop() wait for the real host
 // task exit before deinit(), so the pf9b-2 stop/resume flow can be restored

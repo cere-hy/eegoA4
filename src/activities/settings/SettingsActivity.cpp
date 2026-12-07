@@ -208,6 +208,9 @@ void SettingsActivity::rebuildSettings() {
   // Reuses the existing STR_USB_DRIVE key; sits immediately after WiFi Transfer.
   addAction(SettingsSection::Network, StrId::STR_USB_DRIVE, SettingAction::UsbDrive);
 #endif
+  // 34-remoteproto: third entry in the Connectivity section. Named after the
+  // "WiFi Transfer Mode" phrasing (STR_MODE_REMOTE_TITLE = "遥控器模式").
+  addAction(SettingsSection::Network, StrId::STR_MODE_REMOTE_TITLE, SettingAction::RemoteMode);
 
   // 41d-6: OTA abolished — "Check for Updates" and "SD Card Firmware Update"
   // entries removed. The SettingAction enum values + switch cases remain
@@ -441,6 +444,25 @@ void SettingsActivity::toggleSelectedSetting() {
         APP_STATE.saveToFile();
         bootmode::set(bootmode::Mode::WIFI);
         LOG_INF("SETTINGS", "WiFi Transfer entry: boot_mode=WIFI armed; restarting");
+        esp_restart();
+        break;
+      }
+      // 34-remoteproto: arm the one-shot REMOTE boot flag and restart, same
+      // save->set->restart discipline as the WIFI entry. The transition frame
+      // ("正在进入遥控器模式") is painted by goToBoot() before restart lands.
+      case SettingAction::RemoteMode: {
+        // 34-remoteproto: paint a transition frame (same full-refresh paint as
+        // BootActivity/goToBoot) before arming the flag, so the reboot pause is
+        // explained on-screen rather than looking like a hang.
+        renderer.clearScreen();
+        renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2,
+                                  tr(STR_MODE_REMOTE_ENTERING), true, EpdFontFamily::BOLD);
+        renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+        delay(600);
+        SETTINGS.saveToFile();
+        APP_STATE.saveToFile();
+        bootmode::set(bootmode::Mode::REMOTE);
+        LOG_INF("SETTINGS", "Remote Control entry: boot_mode=REMOTE armed; restarting");
         esp_restart();
         break;
       }

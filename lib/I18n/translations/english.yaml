@@ -685,3 +685,6 @@ STR_PF9L_END_BODY: "The device will restart and turn off wireless."
 STR_PF9L_END_RESTART: "End and restart"
 STR_PF9L2_UPLOAD_BUSY_TITLE: "Transfer in progress"
 STR_PF9L2_UPLOAD_BUSY_BODY: "Switching network will interrupt this transfer. Continue?"
+
+STR_MODE_REMOTE_TITLE: "Remote Control Mode"
+STR_MODE_REMOTE_ENTERING: "Entering Remote Control Mode..."

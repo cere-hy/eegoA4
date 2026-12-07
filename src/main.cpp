@@ -50,6 +50,7 @@ extern "C" void push_test_set_fail_point(int p);  // 000-39b1a-t: test-only, def
 #include "OpdsServerStore.h"
 #include "OpdsTokenStore.h"
 #include "RecentBooksStore.h"
+#include "RemoteBootMode.h"  // 34-remoteproto: remote-control boot latch + button-map lock
 #include "SdCardFontSystem.h"
 #include "WifiCredentialStore.h"
 #include "WifiTransferMode.h"
@@ -685,6 +686,10 @@ void setup() {
   // resets NVS to NORMAL so a later power cut can never re-enter this mode.
   const bootmode::Mode bootMode = bootmode::consume();
   const esp_reset_reason_t bootResetReason = esp_reset_reason();
+  // 34-remoteproto: defer remoteboot::activate() until after SETTINGS.loadFromFile()
+  // (R3 needs the button-map lock to land AFTER settings are loaded). Carry the
+  // validated decision in a local; the latch itself is set below.
+  bool remoteBootRequested = false;
   if (bootMode == bootmode::Mode::WIFI) {
     if (wifitransfer::compiledEnabled() && bootResetReason == ESP_RST_SW) {
       // Normal entry: the Home entry wrote WIFI then called esp_restart().
@@ -697,6 +702,18 @@ void setup() {
       // with an ordinary boot.
       wifitransfer::markAbnormalExit();
       LOG_INF("MAIN", "stale WIFI boot_mode on reset_reason=%d; staying NORMAL",
+              static_cast<int>(bootResetReason));
+    }
+  } else if (bootMode == bootmode::Mode::REMOTE) {
+    // 34-remoteproto: same SW-restart discipline as WIFI. A REMOTE flag reached
+    // on a non-SW restart (power cut before/during entry) is stale — consume()
+    // already reset NVS to NORMAL; fall through to an ordinary boot rather than
+    // stranding the device in the remote page.
+    if (remoteboot::compiledEnabled() && bootResetReason == ESP_RST_SW) {
+      remoteBootRequested = true;  // latch + button-map lock applied after SETTINGS.load
+      LOG_INF("MAIN", "Remote-control boot (SW restart, boot_mode=REMOTE)");
+    } else {
+      LOG_INF("MAIN", "stale REMOTE boot_mode on reset_reason=%d; staying NORMAL",
               static_cast<int>(bootResetReason));
     }
   }
@@ -777,6 +794,13 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+  // 34-remoteproto R3 fix: lock front-button remap to factory defaults AFTER
+  // settings load (so the user's ButtonRemapActivity mapping cannot survive into
+  // the remote boot and desync short/long press on the same physical key), and
+  // raise the runtime latch that gates remote routing. BLE stays fully alive:
+  // REMOTE never calls wifitransfer::activate(), so both !WIFI_TRANSFER_ACTIVE()
+  // gates below pass and all five BLE init calls run.
+  if (remoteBootRequested) remoteboot::activate();
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
@@ -927,7 +951,13 @@ void setup() {
   // Output polarity is resolved per render by ActivityManager (night mode
   // inverts only the reading surfaces), so nothing to restore here.
 
-  if (WIFI_TRANSFER_ACTIVE()) {
+  if (REMOTE_BOOT_ACTIVE()) {
+    // 34-remoteproto: one-shot remote-control boot — route straight into the
+    // remote page. Full BLE stack is up (all five init calls ran above); the
+    // reading/WiFi/USB/dictionary activities are never loaded this boot.
+    LOG_INF("MAIN", "Remote-control boot: entering RemoteActivity");
+    activityManager.goToRemote();
+  } else if (WIFI_TRANSFER_ACTIVE()) {
     // b65-s3c-pf9d: one-shot WiFi-transfer boot — route straight into the web
     // server activity (Join Network, skipping mode selection and any second
     // defrag reboot via startInJoinNetwork=true). BLE was never initialized.

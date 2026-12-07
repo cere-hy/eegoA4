@@ -40,6 +40,7 @@ enum class SettingAction {
   About,
   UsbDrive,  // pf9k: appended at END (no reorder); USB Drive entry moved here from the removed File Transfer page
   DebugWave,  // 000-41b-1: A4-only waveform probe row (cycles 0/1/2, never persisted)
+  RemoteMode,  // 34-remoteproto: appended at END (no reorder); remote-control boot entry
 };
 
 struct SettingInfo {

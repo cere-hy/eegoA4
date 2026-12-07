@@ -1,0 +1,48 @@
+#pragma once
+
+// 34-remoteproto: remote-control page. 480x800, 30643 hand-drawn baseline,
+// de-tilted. Touch grid (two-mode 3x3) + two mode pills + side Up/Down +
+// under-screen Left/Back/Right. Every key funnels through one sendRemoteEvent()
+// arbitration point; device only emits 24B frames, all handling is on the APK.
+#include "activities/Activity.h"
+
+#include <cstdint>
+
+class RemoteActivity final : public Activity {
+ public:
+  RemoteActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  ~RemoteActivity() override;
+
+  void onEnter() override;
+  void loop() override;
+  void render(RenderLock&&) override;
+  bool preventAutoSleep() override { return true; }  // keep BLE + panel alive
+  bool isHomeActivity() const override { return false; }
+
+ private:
+  // 0 = video, 1 = mouse. Step index 0=big(1) 1=mid(5) 2=small(9).
+  uint8_t mode_ = 0;
+  uint8_t step_ = 1;  // default mid (5), per 41-batch in-service value
+  uint32_t seq_ = 0;  // power-on 0, no NVS, 32-bit wrap
+  unsigned long lastSendMs_ = 0;
+  int lastSource_ = -1;       // source id for the 30ms same-source debounce
+  bool frameSentThisLoop_ = false;
+
+  bool connected_ = false;    // snapshot of BLE link for the info band
+  static constexpr unsigned long kExitHoldMs = 600;  // R1: long-press BACK exit
+  static constexpr unsigned long kDebounceMs = 30;   // R4: same-source debounce
+
+  // Single arbitration + send entry. All keys call this, never a raw encoder.
+  void sendRemoteEvent(uint8_t event, uint32_t param, int source);
+
+  // Input handling split by source; each returns true if it consumed input.
+  bool handleBackLongPress();   // R1: wasLongPressed(Back,600) -> esp_restart
+  bool handleTouchGrid();       // 3x3 tap targets + 2 pills + header back arrow
+  bool handlePhysicalKeys();    // side Up/Down + under-screen Left/Back/Right
+
+  void paint(RenderLock& lock);
+
+  static const char* gridLabel(uint8_t mode, int cell);
+  static uint8_t gridEvent(int cell);      // event id per cell (mode-independent ids)
+  uint32_t gridParam(uint8_t mode, int cell);  // needs step_
+};

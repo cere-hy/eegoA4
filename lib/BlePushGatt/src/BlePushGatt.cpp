@@ -605,6 +605,25 @@ bool sendStatusFrame(const uint8_t* frame, size_t len) {
   return ok;
 }
 
+// 34-remoteproto: independent remote-frame notify. SAME mechanism as
+// sendSceneFrame (value+len+connHandle overload -> ble_hs_mbuf_from_flat() per
+// frame -> ble_gattc_notify_custom(): separate mbuf, no shared-buffer coalescing).
+// Deliberately separate from sendStatusFrame: no PAS_ST_MAX=16 gate, no
+// s_last_status write, no re-send queue. Length bound is the scene 241B ceiling;
+// the actual remote frame is 24B.
+bool sendRemoteFrame(const uint8_t* frame, size_t len) {
+  constexpr size_t kRemoteFrameMax = 241;
+  if (!canNotifyScene() || frame == nullptr || len == 0 || len > kRemoteFrameMax) return false;
+  uint16_t conn = BLE_HS_CONN_HANDLE_NONE;
+  if (s_server != nullptr) {
+    const auto peers = s_server->getPeerDevices();
+    if (!peers.empty()) conn = peers.front();
+  }
+  const bool ok = s_statusChr->notify(frame, len, conn);
+  log("remote notify len=%u conn=%u result=%s", (unsigned)len, (unsigned)conn, ok ? "queued" : "FAILED");
+  return ok;
+}
+
 }  // namespace blepushgatt
 
 #else  // non-EEGO-A4 or peripheral role disabled: inert stubs
@@ -629,6 +648,7 @@ bool radioOwned() { return false; }
 bool sendSceneFrame(const uint8_t*, size_t) { return false; }
 bool canNotifyScene() { return false; }
 bool sendStatusFrame(const uint8_t*, size_t) { return false; }
+bool sendRemoteFrame(const uint8_t*, size_t) { return false; }
 WifiBleState wifiBleState() { return WifiBleState::ACTIVE; }
 bool stopForWifi() { return true; }
 bool resumeForWifi() { return true; }
