@@ -10,14 +10,28 @@
 #include <esp_system.h>     // esp_restart
 
 #include <cstdio>          // snprintf
+#include <string>          // truncated info lines
 
-#include "RemoteKeyMap.h"                               // R7 §1: vol+/- == tilt L/R
+#include "RemoteKeyMap.h"                          // R7 §1: vol+/- == tilt L/R
 #include "activities/util/ConfirmationActivity.h"  // R6 §3: local exit dialog
 #include "fontIds.h"
 
 namespace {
 
 namespace L = remotelayout;
+
+// R7-U1 §2: ONE face for both measuring and drawing. UI_12/UI_10 are the
+// chained families (Latin bitmap -> builtin UI TTF at the SAME pt -> SD -> PUA),
+// so getTextWidth() and drawText() resolve to the same glyphs. NOTOSANS_16/18
+// are NOT usable here: their CJK glyph-miss path lands on the reader face at
+// the reader's point size, which is why 30736 drew ~30 px Han into 24 px rows.
+constexpr int kFontText = UI_12_FONT_ID;  // 12pt = 25 px em: title, keys, pills
+constexpr int kFontInfo = UI_10_FONT_ID;  // 10pt = 21 px em: five info lines
+// 150 DPI raster (EpdFontData.h:9): pt * 150 / 72. Used only to centre a text
+// box vertically — getLineHeight() returns the Latin bitmap's advanceY, which
+// under-reports the CJK variant's real height, so it must not drive layout.
+constexpr int kEmText = 25;  // 12pt
+constexpr int kEmInfo = 21;  // 10pt
 
 // 34-remoteproto: 9 cells, row-major. Event ids are identical in both modes
 // (handoff §2.3 / design §2.3); only labels and param differ by mode.
@@ -241,55 +255,111 @@ void RemoteActivity::render(RenderLock&& lock) {
   paint(lock);
 }
 
+#if defined(REMOTE_LAYOUT_RULER) && REMOTE_LAYOUT_RULER
+// R7-U1 §1 — calibration only. Four 10 px crosses at the corners, a centre
+// cross, and 50 px ticks along every edge. If a field unit's glass ever
+// disagrees with BoardConfig (768x552), flash with -DREMOTE_LAYOUT_RULER=1,
+// photograph the frame, and read the offset of the crosses from the bezel.
+void RemoteActivity::paintCalibrationRuler() {
+  auto cross = [&](int x, int y, int arm) {
+    renderer.drawLine(x - arm, y, x + arm, y, 1, true);
+    renderer.drawLine(x, y - arm, x, y + arm, 1, true);
+  };
+  const int x1 = L::kVisibleX + L::kVisibleW - 1;
+  const int y1 = L::kVisibleY + L::kVisibleH - 1;
+  cross(L::kVisibleX + 5, L::kVisibleY + 5, 5);
+  cross(x1 - 5, L::kVisibleY + 5, 5);
+  cross(L::kVisibleX + 5, y1 - 5, 5);
+  cross(x1 - 5, y1 - 5, 5);
+  cross(L::kVisibleX + L::kVisibleW / 2, L::kVisibleY + L::kVisibleH / 2, 10);
+
+  for (int x = L::kVisibleX; x < L::kVisibleX + L::kVisibleW; x += 50) {
+    const int len = (x % 100 == 0) ? 8 : 4;
+    renderer.drawLine(x, L::kVisibleY, x, L::kVisibleY + len, 1, true);
+    renderer.drawLine(x, y1, x, y1 - len, 1, true);
+  }
+  for (int y = L::kVisibleY; y < L::kVisibleY + L::kVisibleH; y += 50) {
+    const int len = (y % 100 == 0) ? 8 : 4;
+    renderer.drawLine(L::kVisibleX, y, L::kVisibleX + len, y, 1, true);
+    renderer.drawLine(x1, y, x1 - len, y, 1, true);
+  }
+}
+#endif
+
 void RemoteActivity::paint(RenderLock& /*lock*/) {
   renderer.clearScreen();
 
-  // Header band 40-90 (hit zone identical, full width). 18 px, centred in 50.
-  renderer.drawText(NOTOSANS_18_FONT_ID, 20, 56, "<", true, EpdFontFamily::BOLD);
-  renderer.drawText(NOTOSANS_18_FONT_ID, 52, 56, "遥控器", true, EpdFontFamily::BOLD);
+#if defined(REMOTE_LAYOUT_RULER) && REMOTE_LAYOUT_RULER
+  paintCalibrationRuler();
+  renderer.displayBuffer();
+  return;
+#endif
 
-  // 3x3 grid: 110..530, key 130x130 r16, label 18 px optically centred.
+  // ---- header band 40..90: chevron + title, both at the grid's left margin.
+  // The chevron is drawn as two strokes, not a glyph: 30736 showed the ASCII
+  // "<" vanishing when the font was swapped, and a stroke cannot go missing.
+  {
+    const int cy = (L::kHeaderTop + L::kHeaderVisualBottom) / 2;  // 65
+    const int cx = L::kMarginX;                                  // 66
+    renderer.drawLine(cx + 10, cy - 8, cx + 2, cy, 2, true);
+    renderer.drawLine(cx + 2, cy, cx + 10, cy + 8, 2, true);
+    // Clear of the 12 px chevron; box centred in the 50 px band.
+    renderer.drawText(kFontText, cx + 24, L::kHeaderTop + (L::kHeaderVisualBottom - L::kHeaderTop - kEmText) / 2,
+                      "遥控器", true, EpdFontFamily::BOLD);
+  }
+
+  // ---- 3x3 grid: 110..530, 130x130 r16, label 12pt centred both ways.
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
       const int x = L::kColX[col], y = L::kRowTop[row];
       renderer.drawRoundedRect(x, y, L::kCellW, L::kCellH, 1, L::kRadiusCell, true);
       const char* label = gridLabel(mode_, row * 3 + col);
-      const int tw = renderer.getTextWidth(NOTOSANS_18_FONT_ID, label);
-      renderer.drawText(NOTOSANS_18_FONT_ID, x + (L::kCellW - tw) / 2, y + 56, label);
+      const int tw = renderer.getTextWidth(kFontText, label);  // same face as draw
+      renderer.drawText(kFontText, x + (L::kCellW - tw) / 2, y + (L::kCellH - kEmText) / 2, label);
     }
   }
 
-  // Two mode pills 560-600: 160x40, radius 20 (capsule). Active = filled.
+  // ---- two mode pills 560..600: 160x40, radius 20. Active = filled.
   auto drawPill = [&](int x, const char* label, bool active) {
-    const int tw = renderer.getTextWidth(NOTOSANS_16_FONT_ID, label);
+    const int tw = renderer.getTextWidth(kFontText, label);
+    const int ty = L::kPillTop + (L::kPillH - kEmText) / 2;
     if (active) {
       renderer.fillRoundedRect(x, L::kPillTop, L::kPillW, L::kPillH, L::kRadiusPill, Color::Black);
-      renderer.drawText(NOTOSANS_16_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, false);
+      renderer.drawText(kFontText, x + (L::kPillW - tw) / 2, ty, label, false);
     } else {
       renderer.drawRoundedRect(x, L::kPillTop, L::kPillW, L::kPillH, 1, L::kRadiusPill, true);
-      renderer.drawText(NOTOSANS_16_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, true);
+      renderer.drawText(kFontText, x + (L::kPillW - tw) / 2, ty, label, true);
     }
   };
   drawPill(L::kPillVideoX, "模式：视频", mode_ == 0);
   drawPill(L::kPillMouseX, "模式：鼠标", mode_ == 1);
 
-  // Info band 626-746, five lines at 24 px pitch, each centred on x=240 so the
-  // longest line stays clear of the panel's rounded corners.
-  renderer.fillRect(0, L::kInfoTop, L::kScreenW, L::kInfoH, false);
+  // ---- info band 616..736: five lines, 24 px pitch, centred on the glass
+  // axis (276), each measured and truncated against kTextMaxW = 512 so a longer
+  // translation can never run off the panel again.
   char buf[48];
-  snprintf(buf, sizeof(buf), "步长：%s（param=%u）", (step_ == 0 ? "大" : step_ == 1 ? "中" : "小"),
+  snprintf(buf, sizeof(buf), "步长：%s (param=%u)", (step_ == 0 ? "大" : step_ == 1 ? "中" : "小"),
            (unsigned)rm_mode_param(step_));
   const char* lines[L::kInfoLines] = {
       connected_ ? "已连接 · 可直接按键" : "未连接 · 等待重连",
       buf,
-      "点另一模式钮=切态 · 长按当前钮=调步长",
-      "物理音量键=倾斜翻页",
-      "返回：点左上 < 或长按屏下中键",
+      "点别的模式钮切态 · 长按调步长",
+      "音量键/屏下键=翻页",
+      "点左上返回",
   };
   for (int i = 0; i < L::kInfoLines; ++i) {
-    const int tw = renderer.getTextWidth(NOTOSANS_16_FONT_ID, lines[i]);
-    renderer.drawText(NOTOSANS_16_FONT_ID, (L::kScreenW - tw) / 2,
-                      L::kInfoTop + i * L::kInfoLineH + 4, lines[i]);
+    const int y = L::kInfoTop + i * L::kInfoLineH + (L::kInfoLineH - kEmInfo) / 2;
+    int tw = renderer.getTextWidth(kFontInfo, lines[i]);
+    if (tw > L::kTextMaxW) {
+      // Hard guard: log the offending width, then draw the clipped form so the
+      // line physically cannot cross the 20 px side margin.
+      LOG_ERR("REMOTE", "info line %d over-wide: %d > %d (%s)", i, tw, L::kTextMaxW, lines[i]);
+      const std::string fitted = renderer.truncatedText(kFontInfo, lines[i], L::kTextMaxW);
+      renderer.drawText(kFontInfo, L::kTextCentreX - renderer.getTextWidth(kFontInfo, fitted.c_str()) / 2, y,
+                        fitted.c_str());
+      continue;
+    }
+    renderer.drawText(kFontInfo, L::kTextCentreX - tw / 2, y, lines[i]);
   }
 
   renderer.displayBuffer();

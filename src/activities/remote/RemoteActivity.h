@@ -1,6 +1,7 @@
 #pragma once
 
-// 34-remoteproto / R7: remote-control page on the 480x800 panel.
+// 34-remoteproto / R7-U1: remote-control page, laid out on the real visible
+// area 552x768 (BoardConfig 768x552 rotated; not 480x800).
 // Touch grid (two-mode 3x3) + two mode pills + side Up/Down +
 // under-screen Left/Back/Right. Every key funnels through one sendRemoteEvent()
 // arbitration point; device only emits 24B frames, all handling is on the APK.
@@ -48,6 +49,11 @@ class RemoteActivity final : public Activity {
   void requestExitWithConfirmation();  // R6 §3: local dialog, no frame
 
   void paint(RenderLock& lock);
+  // R7-U1 §1: calibration frame (corner crosses + 50 px edge ticks). Compiled in
+  // only with -DREMOTE_LAYOUT_RULER=1; never part of a shipped build. Reading it
+  // back from a photo yields the glass origin/size if a unit ever disagrees with
+  // the BoardConfig 768x552 value.
+  void paintCalibrationRuler();
 
   static const char* gridLabel(uint8_t mode, int cell);
   static uint8_t gridEvent(int cell);      // event id per cell (mode-independent ids)
