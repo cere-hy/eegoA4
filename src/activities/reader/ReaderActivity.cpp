@@ -1,6 +1,7 @@
 #include "ReaderActivity.h"
 
 #include <FontCacheManager.h>
+#include <FreeInkDisplay.h>  // 41c-R1: freeink::g_pageWave
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <KOReaderDocumentId.h>
@@ -81,6 +82,8 @@ void ReaderActivity::onEnter() {
     return;
   }
 
+  refreshPolicy.onEnter();  // 41c-R1: draft/refine scheduling for this session
+  ReaderUtils::g_activeRefreshPolicy = &refreshPolicy;
   requestUpdate();
 }
 
@@ -96,6 +99,11 @@ void ReaderActivity::rememberBookOnceRendered() {
 
 void ReaderActivity::onExit() {
   Activity::onExit();
+
+  // 41c-R1: stop scheduling refinements and drop the reader-only policy hook
+  // before teardown, so no refine is queued after the reader is gone.
+  refreshPolicy.onExit();
+  ReaderUtils::g_activeRefreshPolicy = nullptr;
 
   // Keep rebuildable font buffers from pinning the heap between reading sessions.
   if (auto* fontCache = renderer.getFontCacheManager()) {
@@ -218,7 +226,31 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
   return true;
 }
 
+void ReaderActivity::serviceAdaptiveRefresh() {
+  if (!refreshPolicy.isActive() || !refreshPolicy.shouldRefine(millis())) return;
+  const uint32_t now = millis();
+  refreshPolicy.beginRefine(now);
+  freeink::g_pageWave = 37;  // W37F: full-drive wash (~467 ms), not the differential FAST bank
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  freeink::g_pageWave = 0;
+  // A page-turn key still held when the blocking W37 lands means this refine
+  // was unwanted; the queued press is handled on the next loop and not lost.
+  const bool interrupted =
+      mappedInput.isPressed(MappedInputManager::Button::PageForward) ||
+      mappedInput.isPressed(MappedInputManager::Button::PageBack) ||
+      mappedInput.isPressed(MappedInputManager::Button::ScreenLeft) ||
+      mappedInput.isPressed(MappedInputManager::Button::ScreenRight);
+  refreshPolicy.endRefine(interrupted);
+  // A refine washes the page like a full refresh; reset the periodic counter so
+  // the two never double up.
+  pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+  LOG_INF("EPD", "refine W37 %s delay=%ums", interrupted ? "interrupted" : "clean",
+          (unsigned)refreshPolicy.refineDelayMs());
+  requestUpdate();
+}
+
 void ReaderActivity::loop() {
+  serviceAdaptiveRefresh();  // 41c-R1: fire the idle refine before input handling
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookMenu()) return;

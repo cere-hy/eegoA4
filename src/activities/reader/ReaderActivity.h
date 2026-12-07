@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include "AdaptiveRefreshPolicy.h"
 #include "EndOfBookOptions.h"
 #include "ReaderSession.h"
 #include "activities/Activity.h"
@@ -16,6 +17,9 @@ class ReaderActivity : public Activity {
   std::string bookPath;
   int pagesUntilFullRefresh = 0;
   bool forcedRefreshPending = false;
+  // 41c-R1: draft/refine scheduling for reader page turns only.
+  reader::AdaptiveRefreshPolicy refreshPolicy;
+  void serviceAdaptiveRefresh();
 
   std::unique_ptr<EndOfBookOptions> endOfBookOptions;
   std::atomic<bool> endOfBookOptionsReady{false};

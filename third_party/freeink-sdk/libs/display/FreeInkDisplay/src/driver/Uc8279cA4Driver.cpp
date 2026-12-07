@@ -130,8 +130,16 @@ void Uc8279cA4Driver::loadHalfFullLut(EpdBus& bus) {
 }
 
 void Uc8279cA4Driver::loadFastLut(EpdBus& bus) {
-  const uint8_t* const lut[] = {A4_UC8279C_FAST_LUT_20, A4_UC8279C_FAST_LUT_21, A4_UC8279C_FAST_LUT_22,
-                                A4_UC8279C_FAST_LUT_23, A4_UC8279C_FAST_LUT_24};
+  // 41c-R1: the reader sets g_pageWave around one paint (18/24 draft, 37 full-
+  // drive refine) and restores 0. 0 and any other value stay on the stock FAST
+  // table, so non-reader fast paints remain byte-identical to baseline.
+  const uint8_t* const* lut;
+  switch (g_pageWave) {
+    case 18: lut = A4_UC8279C_WAVE_W18; break;
+    case 24: lut = A4_UC8279C_WAVE_W24; break;
+    case 37: lut = A4_UC8279C_WAVE_W37F; break;
+    default: lut = A4_UC8279C_WAVE_W37; break;
+  }
   for (uint8_t i = 0; i < 5; ++i) {
     bus.cmdData(static_cast<uint8_t>(CMD_LUT_VCOM + i), lut[i], A4_UC8279C_LUT_LENGTH);
   }

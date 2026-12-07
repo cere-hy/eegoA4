@@ -34,6 +34,18 @@ class PanelDriver;
 // driver headers.
 inline uint8_t g_a4WaveMode = 0;
 
+// 41c-R1: reader draft waveform, persisted under NVS key "page_wave".
+//   18 = W18, 18-frame draft (~227 ms)  <- default
+//   24 = W24, 24-frame draft (~303 ms)  (fallback when W18 looks dirty)
+// Anything else is treated as 18. Read by hal::loadPageWave() at boot.
+inline uint8_t g_pageWaveDraft = 18;
+
+// 41c-R1: transient fast-bank selector, read by the A4 driver on every FAST
+// load. 0 = stock FAST table (baseline); 18/24 = draft bank; 37 = W37F full-
+// drive refine bank. The reader sets it around one paint and restores 0, so
+// every non-reader fast paint stays on the stock table (zero diff).
+inline uint8_t g_pageWave = 0;
+
 class FreeInkDisplay {
  public:
   // Legacy pin arguments are retained for source compatibility. begin() uses

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CrossPointSettings.h>
+#include <FreeInkDisplay.h>  // 41c-R1: freeink::g_pageWave
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalTiltSensor.h>
@@ -9,6 +10,7 @@
 #include <cctype>
 #include <string_view>
 
+#include "AdaptiveRefreshPolicy.h"  // 41c-R1
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
@@ -172,6 +174,11 @@ inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputMan
   return isTouchMenuTap(renderer, input);
 }
 
+// 41c-R1: the active reader's draft/refine policy, or null outside a reader.
+// ReaderActivity::onEnter/onExit set and clear it; every other screen leaves it
+// null, so its refresh sequence never takes the draft path (zero diff).
+inline reader::AdaptiveRefreshPolicy* g_activeRefreshPolicy = nullptr;
+
 // One helper, blocking or deferred: the async form starts the refresh and
 // returns so the caller can overlap CPU work with the panel's refresh time.
 // Async callers must not touch the framebuffer until
@@ -187,7 +194,16 @@ inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntil
   } else if (HalDisplay::debugWaveMode() == 2) {
     mode = HalDisplay::HALF_REFRESH;
   }
-  if (async) {
+  // 41c-R1: a reader page turn painted with FAST uses the short draft bank.
+  // HALF (periodic full refresh) keeps the stock path and never arms a refine.
+  const bool draft =
+      (mode == HalDisplay::FAST_REFRESH) && g_activeRefreshPolicy && g_activeRefreshPolicy->isActive();
+  if (draft) {
+    g_activeRefreshPolicy->onPageTurn(millis());
+    freeink::g_pageWave = freeink::g_pageWaveDraft;  // 18 or 24
+    renderer.displayBuffer(mode);  // A4 has no async; LUT is written synchronously
+    freeink::g_pageWave = 0;
+  } else if (async) {
     renderer.displayBufferAsync(mode);
   } else {
     renderer.displayBuffer(mode);

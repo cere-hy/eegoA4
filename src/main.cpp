@@ -16,6 +16,7 @@ extern "C" void push_test_set_fail_point(int p);  // 000-39b1a-t: test-only, def
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <PageWave.h>  // 41c-R1: NVS page_wave -> freeink::g_pageWave
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
@@ -624,6 +625,7 @@ void setup() {
 #endif
 
   HalSystem::begin();
+  hal::loadPageWave();  // 41c-R1: draft waveform (18/24) from NVS
 
   // b65-s3c-pf9h (P0, observation): register the FULL WiFi event stream at the
   // earliest safe point — before any WiFi.mode()/begin() and long before
