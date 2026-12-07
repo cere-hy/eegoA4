@@ -309,20 +309,24 @@ void RemoteActivity::paint(RenderLock& /*lock*/) {
   }
 
   // ---- 3x3 grid: 110..530, 130x130 r16, label 12pt centred both ways.
+  // R7-U2: vertical placement comes from the shared centredTextY(), the same
+  // call the pills make. No per-site magic numbers.
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
       const int x = L::kColX[col], y = L::kRowTop[row];
       renderer.drawRoundedRect(x, y, L::kCellW, L::kCellH, 1, L::kRadiusCell, true);
       const char* label = gridLabel(mode_, row * 3 + col);
       const int tw = renderer.getTextWidth(kFontText, label);  // same face as draw
-      renderer.drawText(kFontText, x + (L::kCellW - tw) / 2, y + (L::kCellH - kEmText) / 2, label);
+      renderer.drawText(kFontText, x + (L::kCellW - tw) / 2, L::centredTextY(y, L::kCellH, L::kUi12Ink), label);
     }
   }
 
   // ---- two mode pills 560..600: 160x40, radius 20. Active = filled.
-  auto drawPill = [&](int x, const char* label, bool active) {
+  // R7-U2: both branches take the ONE value pillTextY() returns; only fill,
+  // stroke and colour differ between them.
+  auto drawPill = [&](int x, const char* label, bool active, bool mouse) {
     const int tw = renderer.getTextWidth(kFontText, label);
-    const int ty = L::kPillTop + (L::kPillH - kEmText) / 2;
+    const int ty = L::pillTextY(mouse);
     if (active) {
       renderer.fillRoundedRect(x, L::kPillTop, L::kPillW, L::kPillH, L::kRadiusPill, Color::Black);
       renderer.drawText(kFontText, x + (L::kPillW - tw) / 2, ty, label, false);
@@ -331,8 +335,8 @@ void RemoteActivity::paint(RenderLock& /*lock*/) {
       renderer.drawText(kFontText, x + (L::kPillW - tw) / 2, ty, label, true);
     }
   };
-  drawPill(L::kPillVideoX, "模式：视频", mode_ == 0);
-  drawPill(L::kPillMouseX, "模式：鼠标", mode_ == 1);
+  drawPill(L::kPillVideoX, "模式：视频", mode_ == 0, false);
+  drawPill(L::kPillMouseX, "模式：鼠标", mode_ == 1, true);
 
   // ---- info band 616..736: five lines, 24 px pitch, centred on the glass
   // axis (276), each measured and truncated against kTextMaxW = 512 so a longer

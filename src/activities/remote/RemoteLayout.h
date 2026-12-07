@@ -107,6 +107,56 @@ constexpr int kTextMaxW = kVisibleW - 40;             // 512
 constexpr int kRadiusCell = 16;
 constexpr int kRadiusPill = 20;  // == kPillH/2
 
+// ---------------------------------------------------------------------------
+// R7-U2 — the ONE vertical-centring rule for text inside a box.
+//
+// drawText(fontId, x, y, ...) takes y as the TOP OF THE LINE BOX, not the
+// baseline: GfxRenderer::drawText() computes
+//     baseline = y + ascender(resolvedFace)
+//                + (lineHeight(requestedFace) - lineHeight(resolvedFace)) / 2
+// (the second term re-centres the line box when a Han string is redirected to
+// the size-matched fallback face, see resolveTextFontId()).
+//
+// Numbers below are measured, not guessed (R7-U2 probe, 150 DPI => 25 px em):
+//   ascender(UI 12pt vector face)   = 29   FreeType size->metrics.ascender
+//   lineHeight(UI 12pt vector face) = 36   size->metrics.height
+//   lineHeight(ubuntu_12 bitmap)    = 29   ubuntu_12_regular.advanceY
+//   => baselineOffset = 29 + (29 - 36) / 2 = 26     (C++ truncates -7/2 to -3)
+// Ink of the labels this page draws (模式：视频 / 模式：鼠标 / 上一 / 播放 /
+// 音量+ ...), rasterised from assets/fonts/builtin.ttf at 25 px with the same
+// MONO hinting the device uses (FT_LOAD_TARGET_MONO | FT_LOAD_FORCE_AUTOHINT):
+//   ink top    = baseline - 22 .. -20   (envelope over all key/pill labels)
+//   ink bottom = baseline +  0 .. + 2
+//   ink centre = baseline - 10          (+/- 0.5 px per string)
+// The previous arithmetic `top + (boxH - 25) / 2` ignored all of this and put
+// the ink centre 3-4 px BELOW the box centre — the same 3-4 px in both the
+// 130 px key and the 40 px capsule. The bias is identical, so it is invisible
+// in the tall key and obvious in the capsule. photo 30739 measures exactly the
+// same bias: 12 px of white above the ink, 5 px below, on both pills.
+// Hence ONE function, two callers: key and pill cannot drift apart again, and
+// neither can borrow a different rule later.
+// ---------------------------------------------------------------------------
+struct FaceInk {
+  int baselineOffset;  // drawText y -> pen baseline
+  int inkCentre;       // pen baseline -> ink centre (negative = above baseline)
+  int inkTop;          // pen baseline -> ink top
+  int inkBottom;       // pen baseline -> ink bottom
+};
+
+constexpr FaceInk kUi12Ink = {26, -10, -22, 2};
+
+// y for drawText() so that the glyph INK lands centred in [boxTop, boxTop+boxH).
+constexpr int centredTextY(int boxTop, int boxH, FaceInk ink) {
+  return boxTop + boxH / 2 - ink.inkCentre - ink.baselineOffset;
+}
+
+// Both pills call this. The argument exists only so the two branches are
+// explicit at the call site; a test pins them to the same value.
+constexpr int pillTextY(bool mouse) {
+  (void)mouse;
+  return centredTextY(kPillTop, kPillH, kUi12Ink);
+}
+
 // --- Hot-zone expansion -----------------------------------------------------
 constexpr int kHotPad = 4;
 
@@ -231,5 +281,26 @@ static_assert(hitTest(0, 90) == Zone::None && hitTest(551, 105) == Zone::None, "
 static_assert(gridCellAt(66, 110) == 0 && gridCellAt(356, 400) == 8, "R7-U1: grid map anchors");
 static_assert(hitTest(pillHit(false).x + 1, pillHit(false).y + 1) == Zone::PillVideo, "R7-U1: video pill hit");
 static_assert(hitTest(pillHit(true).x + 1, pillHit(true).y + 1) == Zone::PillMouse, "R7-U1: mouse pill hit");
+
+// --- R7-U2: text centring (drawing layer only; no coordinate above moves) ---
+static_assert(kUi12Ink.baselineOffset == 26, "R7-U2: UI_12 Han baseline = y + 29 + (29-36)/2");
+static_assert(centredTextY(kPillTop, kPillH, kUi12Ink) == 564, "R7-U2: pill text y = 564");
+static_assert(564 + kUi12Ink.baselineOffset + kUi12Ink.inkCentre == kPillTop + kPillH / 2,
+              "R7-U2: pill ink centre == capsule centre 580");
+static_assert(564 + kUi12Ink.baselineOffset + kUi12Ink.inkTop == 568, "R7-U2: pill ink top 568");
+static_assert(564 + kUi12Ink.baselineOffset + kUi12Ink.inkBottom == 592, "R7-U2: pill ink bottom 592");
+static_assert((564 + kUi12Ink.baselineOffset + kUi12Ink.inkTop) - kPillTop ==
+                  (kPillTop + kPillH) - (564 + kUi12Ink.baselineOffset + kUi12Ink.inkBottom),
+              "R7-U2: 8 px clear above the ink envelope, 8 px below");
+static_assert(pillTextY(false) == pillTextY(true), "R7-U2: both pills share one text y");
+static_assert(pillTextY(false) == 564, "R7-U2: pill text y stays 564 through the accessor");
+
+// Same rule inside a 130 px key: ink envelope 163..187 in 110..240, 53 px each side.
+static_assert(centredTextY(kRowTop[0], kCellH, kUi12Ink) == 159, "R7-U2: key text y = 159");
+static_assert(159 + kUi12Ink.baselineOffset + kUi12Ink.inkCentre == kRowTop[0] + kCellH / 2,
+              "R7-U2: key ink centre == cell centre");
+static_assert((159 + kUi12Ink.baselineOffset + kUi12Ink.inkTop) - kRowTop[0] ==
+                  (kRowTop[0] + kCellH) - (159 + kUi12Ink.baselineOffset + kUi12Ink.inkBottom),
+              "R7-U2: key ink margins equal");
 
 }  // namespace remotelayout

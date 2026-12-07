@@ -179,6 +179,42 @@ TEST(RemoteLayout, InfoBandStaysUnderRedLine) {
 }
 
 // ---------------------------------------------------------------------------
+// R7-U2 — the drawing-layer centring rule (ink, not line box).
+// ---------------------------------------------------------------------------
+TEST(RemoteLayout, PillTextInkSitsOnTheCapsuleCentre) {
+  const int y = pillTextY(false);
+  EXPECT_EQ(y, 564);  // 560 + 40/2 - (-10) - 26
+  // The ink centre, not the em box, must land on 580.
+  EXPECT_EQ(y + kUi12Ink.baselineOffset + kUi12Ink.inkCentre, kPillTop + kPillH / 2);
+  // Ink occupies 568..592 inside 560..600 => 8 px clear above and below.
+  EXPECT_EQ(y + kUi12Ink.baselineOffset + kUi12Ink.inkTop, 568);
+  EXPECT_EQ(y + kUi12Ink.baselineOffset + kUi12Ink.inkBottom, 592);
+  EXPECT_EQ((y + kUi12Ink.baselineOffset + kUi12Ink.inkTop) - kPillTop,
+            (kPillTop + kPillH) - (y + kUi12Ink.baselineOffset + kUi12Ink.inkBottom));
+  // Sanity: the ink never touches the capsule edge, and the baseline stays inside.
+  EXPECT_GT(y + kUi12Ink.baselineOffset + kUi12Ink.inkTop, kPillTop);
+  EXPECT_LT(y + kUi12Ink.baselineOffset + kUi12Ink.inkBottom, kPillTop + kPillH);
+}
+
+TEST(RemoteLayout, BothPillsShareOneTextY) {
+  // Left (filled) and right (outlined) branches must not fork their y.
+  EXPECT_EQ(pillTextY(false), pillTextY(true));
+  EXPECT_EQ(pillTextY(true), centredTextY(kPillTop, kPillH, kUi12Ink));
+}
+
+TEST(RemoteLayout, KeyTextInkSitsOnTheCellCentre) {
+  for (int r = 0; r < 3; ++r) {
+    const int y = centredTextY(kRowTop[r], kCellH, kUi12Ink);
+    SCOPED_TRACE("row " + std::to_string(r));
+    EXPECT_EQ(y, kRowTop[r] + 49);  // 65 - (-10) - 26
+    EXPECT_EQ(y + kUi12Ink.baselineOffset + kUi12Ink.inkCentre, kRowTop[r] + kCellH / 2);
+    EXPECT_EQ((y + kUi12Ink.baselineOffset + kUi12Ink.inkTop) - kRowTop[r],
+              (kRowTop[r] + kCellH) - (y + kUi12Ink.baselineOffset + kUi12Ink.inkBottom));
+  }
+  EXPECT_EQ(centredTextY(kRowTop[0], kCellH, kUi12Ink), 159);
+}
+
+// ---------------------------------------------------------------------------
 // R7 §4 — regression guard for the physical volume keys (unchanged by R7-U1).
 // ---------------------------------------------------------------------------
 TEST(RemoteKeyMap, PhysicalVolumeKeysEmitTiltNeverVolume) {

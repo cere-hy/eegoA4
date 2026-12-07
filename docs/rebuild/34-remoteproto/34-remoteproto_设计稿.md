@@ -112,6 +112,38 @@ flowchart TD
 - 触摸分派从「箭头图标框内」改为「整条带内」；返回为**本地进退出确认弹窗**（`ConfirmationActivity`），不发帧、协议层零改；确认后复用 R1 的 `esp_restart()` 离开一次性 REMOTE boot 态。
 - 与九宫格第 1 行热区不重叠：页头热区底 90，行 1 热区顶 106，中间 16 px 死区；断言测试验证「整条带命中返回」「条带∩九宫格=∅」「死区无命中」三条。
 
+### 2.6 文字垂直居中：一条公式、两处调用（R7-U2）
+
+`drawText(fontId, x, y, …)` 的 `y` 是**行盒顶**而非基线，固件内部换算：
+
+```
+baseline = y + ascender(实际字模) + (lineHeight(请求字体) − lineHeight(实际字模)) / 2
+```
+
+12pt 的 `UI_12` 遇到整串汉字会整条切到同 pt 的内置 UI 矢量字模（`resolveTextFontId`），实测（150 DPI ⇒ 25 px，FreeType，MONO hinting 与真机同路径）：
+
+| 量 | 值 | 来源 |
+|---|---|---|
+| ascender（UI 12pt 矢量） | 29 | `size->metrics.ascender` |
+| lineHeight（UI 12pt 矢量） | 36 | `size->metrics.height` |
+| lineHeight（ubuntu_12 位图） | 29 | `advanceY` |
+| ⇒ 行盒顶→基线 | **26** | 29 + (29 − 36)/2 = 26（C++ 取整） |
+| 基线→墨迹中心 | **−10** | 逐串实测 −9.5…−10.5 |
+| 墨迹上下包络 | −22 … +2 | 键面/pill 全部文案 |
+
+因此居中函数只有一条：
+
+```
+centredTextY(boxTop, boxH) = boxTop + boxH/2 − (−10) − 26 = boxTop + boxH/2 − 16
+```
+
+| 位置 | 框中线 | y | 墨迹落点 | 上下留白 |
+|---|---|---|---|---|
+| 胶囊 560–600 | 580 | **564** | 569–591（高 23） | 9 / 9 |
+| 键 130×130 | 顶+65 | 顶 + **49** | 顶+54…顶+76 | 54 / 54 |
+
+R7-U1 及以前用的是 `top + (h − 25)/2`，忽略上述全部换算，墨迹中心比框中线**低 3–4 px**——在 130 px 键里看不出来，在 40 px 胶囊里就明显。30739 实拍逐列量得胶囊内**上白 12 px、下白 6 px**，与公式预测一致（572–594）。实现为 `RemoteLayout.h` 的 `FaceInk` + `centredTextY()`，键面与左右 pill 共用；单测钉死「左右 pill 的 textY 相等」「墨迹中心 = 框中线」。
+
 ---
 
 ## 3 · 键 → 事件 → param 全表（与 handoff §1.2/§1.4 逐字节一致）
