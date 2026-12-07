@@ -11,6 +11,7 @@
 
 #include <cstdio>          // snprintf
 
+#include "RemoteKeyMap.h"                               // R7 §1: vol+/- == tilt L/R
 #include "activities/util/ConfirmationActivity.h"  // R6 §3: local exit dialog
 #include "fontIds.h"
 
@@ -67,8 +68,11 @@ void RemoteActivity::sendRemoteEvent(uint8_t event, uint32_t param, int source) 
   lastSource_ = source;
   // R6 §4: side physical keys have no on-screen label; annotate the event=5/6
   // log line so the volume+/volume- path stays auditable.
-  const char* volNote = event == REMOTE_EVT_VOL_UP ? "(vol+)"
-                        : event == REMOTE_EVT_VOL_DOWN ? "(vol-)" : "";
+  const char* volNote = event == REMOTE_EVT_VOL_UP     ? "(vol+/grid)"
+                        : event == REMOTE_EVT_VOL_DOWN ? "(vol-/grid)"
+                        : event == REMOTE_EVT_TILT_L   ? "(tiltL=up)"
+                        : event == REMOTE_EVT_TILT_R   ? "(tiltR=down)"
+                                                       : "";
   LOG_INF("REMOTE", "REMOTE_EVT seq=%u event=%u%s len=%u param=%u notify=%s",
           (unsigned)(seq_ - 1), (unsigned)event, volNote, (unsigned)REMOTE_EVT_LEN, (unsigned)param,
           queued ? "queued" : "err");
@@ -89,13 +93,17 @@ bool RemoteActivity::handleBackLongPress() {
 }
 
 bool RemoteActivity::handlePhysicalKeys() {
-  // Side Up/Down -> ev5/ev6, param ALWAYS 0 in both modes (volume +/-).
+  // R7 §1: side volume keys carry Pico TILT semantics, not volume.
+  //   vol+ -> ev10 TILT_L (up-page / scroll up)
+  //   vol- -> ev11 TILT_R (down-page / scroll down)
+  // param shares rm_mode_param() with the grid: 0 in video, 1|(step<<2) in mouse.
+  // If the device ever reports the pair inverted, swap the two event ids only.
   if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
-    sendRemoteEvent(REMOTE_EVT_VOL_UP, 0, 100);
+    sendRemoteEvent(remotekey::volumeEvent(true), remotekey::volumeParam(mode_ == 1, step_), 100);
     return true;
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
-    sendRemoteEvent(REMOTE_EVT_VOL_DOWN, 0, 101);
+    sendRemoteEvent(remotekey::volumeEvent(false), remotekey::volumeParam(mode_ == 1, step_), 101);
     return true;
   }
   // Short BACK -> ev8(param=0). Long-press was already handled in loop().
@@ -107,11 +115,11 @@ bool RemoteActivity::handlePhysicalKeys() {
   // All four front buttons were locked to factory bits at remote boot (R3), so
   // these logical keys are the same physical bits long-press uses.
   if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-    sendRemoteEvent(REMOTE_EVT_TILT_L, mode_ == 1 ? rm_mode_param(step_) : 0, 103);
+    sendRemoteEvent(remotekey::volumeEvent(true), remotekey::volumeParam(mode_ == 1, step_), 103);
     return true;
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
-    sendRemoteEvent(REMOTE_EVT_TILT_R, mode_ == 1 ? rm_mode_param(step_) : 0, 104);
+    sendRemoteEvent(remotekey::volumeEvent(false), remotekey::volumeParam(mode_ == 1, step_), 104);
     return true;
   }
   return false;
@@ -236,49 +244,53 @@ void RemoteActivity::render(RenderLock&& lock) {
 void RemoteActivity::paint(RenderLock& /*lock*/) {
   renderer.clearScreen();
 
-  // Header visual band 44-88 (the hit box is 44-86, full width).
-  renderer.drawText(UI_12_FONT_ID, 18, 58, "<", true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, 60, 58, "遥控器", true, EpdFontFamily::BOLD);
+  // Header band 40-90 (hit zone identical, full width). 18 px, centred in 50.
+  renderer.drawText(NOTOSANS_18_FONT_ID, 20, 56, "<", true, EpdFontFamily::BOLD);
+  renderer.drawText(NOTOSANS_18_FONT_ID, 52, 56, "遥控器", true, EpdFontFamily::BOLD);
 
-  // 3x3 grid: visual 92-498, key 144x130, row gap 8.
+  // 3x3 grid: 110..530, key 130x130 r16, label 18 px optically centred.
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
       const int x = L::kColX[col], y = L::kRowTop[row];
-      renderer.drawRect(x, y, L::kCellW, L::kCellH, true);  // normal: thin frame
+      renderer.drawRoundedRect(x, y, L::kCellW, L::kCellH, 1, L::kRadiusCell, true);
       const char* label = gridLabel(mode_, row * 3 + col);
-      const int tw = renderer.getTextWidth(NOTOSANS_14_FONT_ID, label);
-      renderer.drawText(NOTOSANS_14_FONT_ID, x + (L::kCellW - tw) / 2,
-                        y + L::kCellH / 2 - 10, label);
+      const int tw = renderer.getTextWidth(NOTOSANS_18_FONT_ID, label);
+      renderer.drawText(NOTOSANS_18_FONT_ID, x + (L::kCellW - tw) / 2, y + 56, label);
     }
   }
 
-  // Two mode pills, region 516-568 (box 180x40 at y=516); current inverted + thick frame.
+  // Two mode pills 560-600: 160x40, radius 20 (capsule). Active = filled.
   auto drawPill = [&](int x, const char* label, bool active) {
+    const int tw = renderer.getTextWidth(NOTOSANS_16_FONT_ID, label);
     if (active) {
-      renderer.fillRect(x, L::kPillTop, L::kPillW, L::kPillH, true);        // inverted fill
-      renderer.drawRect(x, L::kPillTop, L::kPillW, L::kPillH, 2, false);    // thick frame
-      const int tw = renderer.getTextWidth(NOTOSANS_14_FONT_ID, label);
-      renderer.drawText(NOTOSANS_14_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, false);
+      renderer.fillRoundedRect(x, L::kPillTop, L::kPillW, L::kPillH, L::kRadiusPill, Color::Black);
+      renderer.drawText(NOTOSANS_16_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, false);
     } else {
-      renderer.drawRect(x, L::kPillTop, L::kPillW, L::kPillH, true);        // thin frame
-      const int tw = renderer.getTextWidth(NOTOSANS_14_FONT_ID, label);
-      renderer.drawText(NOTOSANS_14_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, true);
+      renderer.drawRoundedRect(x, L::kPillTop, L::kPillW, L::kPillH, 1, L::kRadiusPill, true);
+      renderer.drawText(NOTOSANS_16_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, true);
     }
   };
   drawPill(L::kPillVideoX, "模式：视频", mode_ == 0);
   drawPill(L::kPillMouseX, "模式：鼠标", mode_ == 1);
 
-  // Info band 574-700 (126px, four lines): link / step / hint / exit.
+  // Info band 626-746, five lines at 24 px pitch, each centred on x=240 so the
+  // longest line stays clear of the panel's rounded corners.
   renderer.fillRect(0, L::kInfoTop, L::kScreenW, L::kInfoH, false);
-  const int lh = 28;
-  int ly = L::kInfoTop + 6;
-  renderer.drawText(SMALL_FONT_ID, 18, ly, connected_ ? "已连接 · 可直接按键" : "未连接 · 等待重连"); ly += lh;
   char buf[48];
   snprintf(buf, sizeof(buf), "步长：%s（param=%u）", (step_ == 0 ? "大" : step_ == 1 ? "中" : "小"),
            (unsigned)rm_mode_param(step_));
-  renderer.drawText(SMALL_FONT_ID, 18, ly, buf); ly += lh;
-  renderer.drawText(SMALL_FONT_ID, 18, ly, "点另一模式钮=切态 · 长按当前钮=调步长"); ly += lh;
-  renderer.drawText(SMALL_FONT_ID, 18, ly, "返回：点左上 < 或长按屏下中键");
+  const char* lines[L::kInfoLines] = {
+      connected_ ? "已连接 · 可直接按键" : "未连接 · 等待重连",
+      buf,
+      "点另一模式钮=切态 · 长按当前钮=调步长",
+      "物理音量键=倾斜翻页",
+      "返回：点左上 < 或长按屏下中键",
+  };
+  for (int i = 0; i < L::kInfoLines; ++i) {
+    const int tw = renderer.getTextWidth(NOTOSANS_16_FONT_ID, lines[i]);
+    renderer.drawText(NOTOSANS_16_FONT_ID, (L::kScreenW - tw) / 2,
+                      L::kInfoTop + i * L::kInfoLineH + 4, lines[i]);
+  }
 
   renderer.displayBuffer();
 }

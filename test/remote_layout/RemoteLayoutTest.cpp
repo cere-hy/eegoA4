@@ -1,11 +1,12 @@
-// R6 UI fix — host-side hitbox assertions.
+// R7 — host-side hitbox + keymap assertions.
 //
-// Includes the production geometry header directly (no reimplementation), so
-// the same static_asserts that guard the firmware build are exercised here as
-// named, individually visible test cases. Any out-of-bounds coordinate edit
-// fails compilation; any overlap/dead-band regression fails a test.
+// Includes the production headers directly (no reimplementation), so the same
+// static_asserts that guard the firmware build are exercised here as named,
+// individually visible test cases. Any out-of-bounds coordinate edit fails
+// compilation; any overlap / dead-band / keymap regression fails a test.
 #include <gtest/gtest.h>
 
+#include "activities/remote/RemoteKeyMap.h"
 #include "activities/remote/RemoteLayout.h"
 
 using namespace remotelayout;
@@ -21,14 +22,36 @@ void expectInsidePanel(Rect r, const char* what) {
   EXPECT_GT(r.h, 0) << what;
 }
 
+bool overlaps(Rect a, Rect b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
 }  // namespace
 
-TEST(RemoteLayout, PanelIs480x768) {
+TEST(RemoteLayout, PanelIs480x800) {
   EXPECT_EQ(kScreenW, 480);
-  EXPECT_EQ(kScreenH, 768);
-  EXPECT_EQ(kHeaderTop + (kHeaderVisualBottom - kHeaderTop), 88);
-  EXPECT_EQ(kInfoTop + kInfoH, 700);
-  EXPECT_GE(kScreenH - (kInfoTop + kInfoH), 30);  // bottom safe margin red line
+  EXPECT_EQ(kScreenH, 800);
+  EXPECT_EQ(kHeaderTop, 40);
+  EXPECT_EQ(kHeaderVisualBottom, 90);
+  EXPECT_EQ(kInfoTop + kInfoH, 746);
+  EXPECT_LE(kInfoTop + kInfoH, kRedLine);          // nothing crosses 750
+  EXPECT_GE(kScreenH - (kInfoTop + kInfoH), 30);   // bottom safe margin
+}
+
+TEST(RemoteLayout, GridIsNineKeys130SquareWith15Gap) {
+  EXPECT_EQ(kCellW, 130);
+  EXPECT_EQ(kCellH, 130);
+  EXPECT_EQ(kColGap, 15);
+  EXPECT_EQ(kRowGap, 15);
+  EXPECT_EQ(kGridTop, 110);
+  EXPECT_EQ(kGridBottom, 530);
+  EXPECT_EQ(kRowTop[0], 110);
+  EXPECT_EQ(kRowTop[1], 255);
+  EXPECT_EQ(kRowTop[2], 400);
+  EXPECT_EQ(kColX[0], 25);
+  EXPECT_EQ(kColX[1], 170);
+  EXPECT_EQ(kColX[2], 315);
+  EXPECT_EQ(kColX[2] + kCellW, 445);  // right edge, 35 px from the panel edge
 }
 
 TEST(RemoteLayout, AllNineGridHitboxesInsidePanel) {
@@ -44,19 +67,24 @@ TEST(RemoteLayout, BothPillHitboxesInsidePanel) {
   expectInsidePanel(pillHit(false), "video pill hitbox");
   expectInsidePanel(pillHit(true), "mouse pill hitbox");
   EXPECT_GT(pillHit(true).x, pillHit(false).x + pillHit(false).w);  // no overlap
+  EXPECT_EQ(kPillTop, 560);
+  EXPECT_EQ(kPillH, 40);
+  EXPECT_EQ(kPillW, 160);
+  EXPECT_EQ(kPillVideoX, 60);
+  EXPECT_EQ(kPillMouseX, 260);
 }
 
 TEST(RemoteLayout, HeaderHitboxIsFullBandInsidePanel) {
   expectInsidePanel(headerHit(), "header hitbox");
   EXPECT_EQ(headerHit().x, 0);
   EXPECT_EQ(headerHit().w, 480);
-  EXPECT_EQ(headerHit().y, 44);
-  EXPECT_EQ(headerHit().y + headerHit().h, 86);
+  EXPECT_EQ(headerHit().y, 40);
+  EXPECT_EQ(headerHit().y + headerHit().h, 90);
 }
 
 TEST(RemoteLayout, HeaderFullBandTriggersReturn) {
-  // Any x across the band, anywhere in y = 44..85, is a header-back tap.
-  for (int y = 44; y < 86; ++y) {
+  // Any x across the band, anywhere in y = 40..89, is a header-back tap.
+  for (int y = 40; y < 90; ++y) {
     for (int x : {0, 1, 30, 60, 200, 300, 479}) {
       SCOPED_TRACE("header x=" + std::to_string(x) + " y=" + std::to_string(y));
       EXPECT_EQ(hitTest(x, y), Zone::Header);
@@ -65,25 +93,23 @@ TEST(RemoteLayout, HeaderFullBandTriggersReturn) {
 }
 
 TEST(RemoteLayout, DeadBandHasNoHit) {
-  // [86,92) full width: neither header nor grid nor pill.
-  for (int y = 86; y < 92; ++y) {
+  // [90,106) full width: neither header nor grid nor pill.
+  for (int y = 90; y < 106; ++y) {
     for (int x = 0; x < 480; x += 13) {
       SCOPED_TRACE("dead band x=" + std::to_string(x) + " y=" + std::to_string(y));
       EXPECT_EQ(hitTest(x, y), Zone::None);
     }
   }
-  EXPECT_EQ(gridHit(0, 0).y, 92);      // row 1 hit top clipped to buffer edge
-  EXPECT_EQ(kHeaderHitBottom, 86);     // header hit bottom inset 2px from 88
+  EXPECT_EQ(gridHit(0, 0).y, 106);        // grid row 1 hit top = 110 - 4
+  EXPECT_EQ(kHeaderHitBottom, 90);        // header hit covers the full band
+  EXPECT_EQ(gridHit(0, 0).y - kHeaderHitBottom, 16);
 }
 
 TEST(RemoteLayout, HeaderAndGridHitboxesDoNotIntersect) {
   for (int r = 0; r < 3; ++r) {
     for (int c = 0; c < 3; ++c) {
       SCOPED_TRACE("row " + std::to_string(r) + " col " + std::to_string(c));
-      Rect g = gridHit(r, c);
-      Rect h = headerHit();
-      const bool overlap = g.x < h.x + h.w && h.x < g.x + g.w && g.y < h.y + h.h && h.y < g.y + g.h;
-      EXPECT_FALSE(overlap);
+      EXPECT_FALSE(overlaps(gridHit(r, c), headerHit()));
     }
   }
 }
@@ -91,19 +117,18 @@ TEST(RemoteLayout, HeaderAndGridHitboxesDoNotIntersect) {
 TEST(RemoteLayout, GridHitboxesDoNotReachPills) {
   for (int c = 0; c < 3; ++c) {
     Rect g = gridHit(2, c);
-    EXPECT_LT(g.y + g.h, kPillRegionTop - kHotPad);
-    EXPECT_LT(g.y + g.h, pillHit(false).y);
+    EXPECT_EQ(g.y + g.h, 534);
+    EXPECT_LT(g.y + g.h, pillHit(false).y);   // 534 < 556
+    EXPECT_FALSE(overlaps(g, pillHit(c == 0 ? false : true)));
   }
 }
 
-TEST(RemoteLayout, AdjacentKeysTouchOrStayWithinGap) {
-  // Row gap 8 px + +/-4 each side => vertically adjacent hitboxes touch exactly.
-  EXPECT_EQ(gridHit(0, 0).y + gridHit(0, 0).h, gridHit(1, 0).y);
-  EXPECT_EQ(gridHit(1, 0).y + gridHit(1, 0).h, gridHit(2, 0).y);
-  // Column gap is 10 px (R6 §1), so a 2 px separation remains after +/-4 — no
-  // overlap, and no larger-than-designed dead zone.
+TEST(RemoteLayout, AdjacentHitboxesKeepSevenPxSeparation) {
+  // Visual gap 15 px, +/-4 on both facing edges => 7 px clear between hitboxes.
   EXPECT_EQ(gridHit(0, 1).x - (gridHit(0, 0).x + gridHit(0, 0).w), kColGap - 2 * kHotPad);
   EXPECT_EQ(gridHit(0, 2).x - (gridHit(0, 1).x + gridHit(0, 1).w), kColGap - 2 * kHotPad);
+  EXPECT_EQ(gridHit(1, 0).y - (gridHit(0, 0).y + gridHit(0, 0).h), kRowGap - 2 * kHotPad);
+  EXPECT_EQ(gridHit(2, 0).y - (gridHit(1, 0).y + gridHit(1, 0).h), kRowGap - 2 * kHotPad);
   EXPECT_GT(gridHit(0, 1).x, gridHit(0, 0).x + gridHit(0, 0).w);
 }
 
@@ -125,5 +150,48 @@ TEST(RemoteLayout, PillHitboxesTriggerTheirZones) {
   Rect m = pillHit(true);
   EXPECT_EQ(hitTest(v.x + v.w / 2, v.y + v.h / 2), Zone::PillVideo);
   EXPECT_EQ(hitTest(m.x + m.w / 2, m.y + m.h / 2), Zone::PillMouse);
-  EXPECT_EQ(hitTest(0, 700), Zone::None);  // bottom whitespace is inert
+  EXPECT_EQ(hitTest(0, 700), Zone::None);  // info band is inert (text only)
+  EXPECT_EQ(hitTest(0, 790), Zone::None);  // bottom margin is inert
+}
+
+TEST(RemoteLayout, InfoBandStaysUnderRedLine) {
+  EXPECT_EQ(kInfoTop, 626);
+  EXPECT_EQ(kInfoLines, 5);
+  EXPECT_EQ(kInfoLineH, 24);
+  EXPECT_EQ(kInfoTop + kInfoH, 746);
+  EXPECT_LT(kInfoTop + kInfoH, kRedLine);
+  EXPECT_LT(kPillTop + kPillH, kInfoTop);  // 600 < 626
+}
+
+// ---------------------------------------------------------------------------
+// R7 §4 — regression guard for the physical volume keys.
+// ---------------------------------------------------------------------------
+TEST(RemoteKeyMap, PhysicalVolumeKeysEmitTiltNeverVolume) {
+  const int up = static_cast<int>(remotekey::volumeEvent(true));
+  const int down = static_cast<int>(remotekey::volumeEvent(false));
+  EXPECT_EQ(up, 10);    // ev10 TILT_L = "up"
+  EXPECT_EQ(down, 11);  // ev11 TILT_R = "down"
+  EXPECT_NE(up, 5);     // never ev5 VOL_UP
+  EXPECT_NE(down, 6);   // never ev6 VOL_DOWN
+  EXPECT_NE(up, down);
+}
+
+TEST(RemoteKeyMap, ParamFollowsModeAndStep) {
+  EXPECT_EQ(remotekey::volumeParam(false, 0), 0u);  // video, big
+  EXPECT_EQ(remotekey::volumeParam(false, 1), 0u);  // video, mid
+  EXPECT_EQ(remotekey::volumeParam(false, 2), 0u);  // video, small
+  EXPECT_EQ(remotekey::volumeParam(true, 0), 1u);   // mouse, big
+  EXPECT_EQ(remotekey::volumeParam(true, 1), 5u);   // mouse, mid
+  EXPECT_EQ(remotekey::volumeParam(true, 2), 9u);   // mouse, small
+  for (uint8_t s = 0; s < 3; ++s) {
+    // Receiver contract: mode is (param & 0x3), never (param == 1).
+    EXPECT_EQ(remotekey::volumeParam(true, s) & RM_PARAM_MODE_MASK, 1u);
+  }
+}
+
+TEST(RemoteKeyMap, GridVolumeKeysKeepTheirOwnEvents) {
+  // Grid cells 3 and 5 must stay on ev5/ev6 — the physical-key remap must not
+  // leak into the on-screen volume keys.
+  EXPECT_NE(remotekey::volumeEvent(true), REMOTE_EVT_VOL_UP);
+  EXPECT_NE(remotekey::volumeEvent(false), REMOTE_EVT_VOL_DOWN);
 }

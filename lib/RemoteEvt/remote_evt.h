@@ -20,8 +20,11 @@ extern "C" {
 #define REMOTE_EVT_OP 0x1Fu
 #define REMOTE_EVT_VER 1u
 
-// Event ids (frozen). EEGO this generation emits 1..11; 10/11 come from the
-// under-screen physical keys (not IMU).
+// Event ids (frozen). EEGO this generation emits 1..11.
+// 10/11 are the Pico tilt ids reused by physical keys: this device has no IMU,
+// so the side volume keys (and the under-screen left/right keys) carry the
+// tilt semantics verbatim — ev10 == left tilt == "up", ev11 == right tilt ==
+// "down". See RemoteKeyMap.h for the vol+/vol- mapping.
 enum {
   REMOTE_EVT_PLAY = 1,
   REMOTE_EVT_PAUSE = 2,
@@ -37,10 +40,22 @@ enum {
 };
 
 // param bit field: bit0..1 mode (0 video / 1 mouse), bit2..3 step (0 big/1 mid/2 small).
+//
+// HARD CONSTRAINT FOR THE RECEIVER (APK): decide the mode with
+//     (param & RM_PARAM_MODE_MASK) == 1
+// never with `param == 1`. Mouse mode encodes 1 | (step << 2), so the live
+// mid/small values are 5 and 9 — a whole-value comparison to 1 silently drops
+// every mid/small tilt event. param == 0 still means video mode.
 #define RM_PARAM_MODE_MASK 0x3u
 #define RM_PARAM_STEP_SHIFT 2
 // Mouse-mode param present on ev1/2/3..7/10/11 = 1 | (step << 2): big=1 mid=5 small=9.
+// constexpr under C++ so RemoteKeyMap.h can assert the contract at compile time;
+// plain static inline in C where the keyword does not exist.
+#ifdef __cplusplus
+static constexpr uint32_t rm_mode_param(uint8_t step) {
+#else
 static inline uint32_t rm_mode_param(uint8_t step) {
+#endif
   return 1u | ((uint32_t)step << RM_PARAM_STEP_SHIFT);
 }
 

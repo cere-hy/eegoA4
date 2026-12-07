@@ -57,10 +57,15 @@ VECTORS = [
     (1, 0, 100, 0, 0),          # handoff §1.5 baseline
     (3, 0, 100, 5, 0),          # handoff §1.5 mid step (mouse=1, param=5)
     (3, 0, 100, 9, 0),          # handoff §1.5 small step (param=9)
-    (5, 0, 100, 0, 0),          # 34-batch: ev5 param=0 (side vol+)
-    (6, 0, 100, 0, 0),          # 34-batch: ev6 param=0 (side vol-)
-    (10, 0, 100, 0, 0),         # 34-batch: ev10 param=0 (under-screen left)
-    (11, 0, 100, 5, 0),         # 34-batch: ev11 param=5 (under-screen right, mouse mid)
+    (5, 0, 100, 0, 0),          # grid cell 3: ev5 param=0 (on-screen vol+)
+    (6, 0, 100, 0, 0),          # grid cell 5: ev6 param=0 (on-screen vol-)
+    # R7 §4 — physical volume keys carry tilt semantics (vol+ -> 10, vol- -> 11).
+    (10, 0, 100, 0, 0),         # R7: vol+ video mode, param=0
+    (11, 0, 100, 0, 0),         # R7: vol- video mode, param=0
+    (10, 0, 100, 5, 0),         # R7: vol+ mouse mode, mid step (param=5)
+    (11, 0, 100, 9, 0),         # R7: vol- mouse mode, small step (param=9)
+    (11, 0, 100, 5, 0),         # R7: vol- mouse mode, mid step (param=5)
+    (10, 0, 100, 9, 0),         # R7: vol+ mouse mode, small step (param=9)
     (8, 0, 100, 0, 0),          # 34-batch: ev8 param=0 (BACK short press)
     (7, 0, 0xFFFFFFFF, 1, 0xFFFFFFFF),  # ts high-dword discard + 32-bit wrap edges
 ]
