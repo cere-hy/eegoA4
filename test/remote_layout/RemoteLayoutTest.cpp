@@ -216,6 +216,7 @@ TEST(RemoteLayout, KeyTextInkSitsOnTheCellCentre) {
 
 // ---------------------------------------------------------------------------
 // R7 §4 — regression guard for the physical volume keys (unchanged by R7-U1).
+// volumeEvent() is the baseline / under-screen path (plus->ev10, minus->ev11).
 // ---------------------------------------------------------------------------
 TEST(RemoteKeyMap, PhysicalVolumeKeysEmitTiltNeverVolume) {
   const int up = static_cast<int>(remotekey::volumeEvent(true));
@@ -225,6 +226,32 @@ TEST(RemoteKeyMap, PhysicalVolumeKeysEmitTiltNeverVolume) {
   EXPECT_NE(up, 5);     // never ev5 VOL_UP
   EXPECT_NE(down, 6);   // never ev6 VOL_DOWN
   EXPECT_NE(up, down);
+}
+
+// ---------------------------------------------------------------------------
+// R7-U3 — side volume keys: mouse mode byte-identical to R7, video mode swapped.
+// ---------------------------------------------------------------------------
+TEST(RemoteKeyMap, SideVolumeKeysMouseModeUnchanged) {
+  EXPECT_EQ(remotekey::sideVolumeEvent(true, true), 10);   // mouse vol+ -> ev10
+  EXPECT_EQ(remotekey::sideVolumeEvent(false, true), 11);  // mouse vol- -> ev11
+  // Mouse mode must be indistinguishable from the R7 baseline function.
+  EXPECT_EQ(remotekey::sideVolumeEvent(true, true), remotekey::volumeEvent(true));
+  EXPECT_EQ(remotekey::sideVolumeEvent(false, true), remotekey::volumeEvent(false));
+}
+
+TEST(RemoteKeyMap, SideVolumeKeysVideoModeSwapped) {
+  EXPECT_EQ(remotekey::sideVolumeEvent(true, false), 11);   // video vol+ -> ev11 (was ev10)
+  EXPECT_EQ(remotekey::sideVolumeEvent(false, false), 10);  // video vol- -> ev10 (was ev11)
+  EXPECT_NE(remotekey::sideVolumeEvent(true, false), remotekey::sideVolumeEvent(false, false));
+  // Still tilt ids, never the on-screen volume events.
+  EXPECT_NE(remotekey::sideVolumeEvent(true, false), REMOTE_EVT_VOL_UP);
+  EXPECT_NE(remotekey::sideVolumeEvent(false, false), REMOTE_EVT_VOL_DOWN);
+}
+
+TEST(RemoteKeyMap, UnderScreenKeysKeepBaselineMapping) {
+  // Under-screen Left/Right were not part of the field report; unchanged.
+  EXPECT_EQ(remotekey::volumeEvent(true), 10);
+  EXPECT_EQ(remotekey::volumeEvent(false), 11);
 }
 
 TEST(RemoteKeyMap, ParamFollowsModeAndStep) {

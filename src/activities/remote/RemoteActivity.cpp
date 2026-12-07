@@ -107,17 +107,19 @@ bool RemoteActivity::handleBackLongPress() {
 }
 
 bool RemoteActivity::handlePhysicalKeys() {
-  // R7 §1: side volume keys carry Pico TILT semantics, not volume.
-  //   vol+ -> ev10 TILT_L (up-page / scroll up)
-  //   vol- -> ev11 TILT_R (down-page / scroll down)
-  // param shares rm_mode_param() with the grid: 0 in video, 1|(step<<2) in mouse.
-  // If the device ever reports the pair inverted, swap the two event ids only.
+  // R7 §1 + R7-U3: side volume keys carry Pico TILT semantics, not volume.
+  //   mouse mode : vol+ -> ev10 TILT_L, vol- -> ev11 TILT_R  (verified good, unchanged)
+  //   video mode : vol+ -> ev11 TILT_R, vol- -> ev10 TILT_L  (R7-U3: pair swapped)
+  // Only the event id differs by mode; param still shares rm_mode_param() with
+  // the grid: 0 in video, 1|(step<<2) in mouse.
   if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
-    sendRemoteEvent(remotekey::volumeEvent(true), remotekey::volumeParam(mode_ == 1, step_), 100);
+    sendRemoteEvent(remotekey::sideVolumeEvent(true, mode_ == 1),
+                    remotekey::volumeParam(mode_ == 1, step_), 100);
     return true;
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
-    sendRemoteEvent(remotekey::volumeEvent(false), remotekey::volumeParam(mode_ == 1, step_), 101);
+    sendRemoteEvent(remotekey::sideVolumeEvent(false, mode_ == 1),
+                    remotekey::volumeParam(mode_ == 1, step_), 101);
     return true;
   }
   // Short BACK -> ev8(param=0). Long-press was already handled in loop().

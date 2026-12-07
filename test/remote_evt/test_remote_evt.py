@@ -59,9 +59,11 @@ VECTORS = [
     (3, 0, 100, 9, 0),          # handoff §1.5 small step (param=9)
     (5, 0, 100, 0, 0),          # grid cell 3: ev5 param=0 (on-screen vol+)
     (6, 0, 100, 0, 0),          # grid cell 5: ev6 param=0 (on-screen vol-)
-    # R7 §4 — physical volume keys carry tilt semantics (vol+ -> 10, vol- -> 11).
-    (10, 0, 100, 0, 0),         # R7: vol+ video mode, param=0
-    (11, 0, 100, 0, 0),         # R7: vol- video mode, param=0
+    # R7 §4 / R7-U3 — tilt ids in video mode (param=0). The encoder is mapping-
+    # agnostic: both ids are frozen here regardless of which side key emits them
+    # (R7-U3 swapped the video-mode pair; mouse mode and the encoder are unchanged).
+    (10, 0, 100, 0, 0),         # TILT_L, video param=0
+    (11, 0, 100, 0, 0),         # TILT_R, video param=0
     (10, 0, 100, 5, 0),         # R7: vol+ mouse mode, mid step (param=5)
     (11, 0, 100, 9, 0),         # R7: vol- mouse mode, small step (param=9)
     (11, 0, 100, 5, 0),         # R7: vol- mouse mode, mid step (param=5)
