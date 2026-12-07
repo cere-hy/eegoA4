@@ -11,30 +11,20 @@
 
 #include <cstdio>          // snprintf
 
+#include "activities/util/ConfirmationActivity.h"  // R6 §3: local exit dialog
 #include "fontIds.h"
 
 namespace {
 
+namespace L = remotelayout;
+
 // 34-remoteproto: 9 cells, row-major. Event ids are identical in both modes
 // (handoff §2.3 / design §2.3); only labels and param differ by mode.
 constexpr uint8_t kGridEvent[9] = {3, 1, 4, 5, 9, 6, 7, 8, 2};
-const char* const kGridVideo[9] = {"上一", "播放", "下一", "音量+", "主页", "音量-", "翻页", "返回", "暂停"};
+// R6 §4: right-hand volume keys are explicitly labelled + / -. U+2212 for the
+// minus so the glyph matches the design doc's VOL- wording.
+const char* const kGridVideo[9] = {"上一", "播放", "下一", "音量+", "主页", "音量−", "翻页", "返回", "暂停"};
 const char* const kGridMouse[9] = {"上移", "播放暂停", "下移", "左移", "主页", "右移", "轻点", "返回", "翻页"};
-
-// Geometry (34-batch v2 corrected): 480x800, key 140x140, margin 18, gap 12.
-// 18+140+12+140+12+140+18 = 480. Row tops y=104/256/408. Hot zone +4px.
-constexpr int kScreenW = 480;
-constexpr int kMargin = 18;
-constexpr int kCell = 140;
-constexpr int kGap = 12;
-constexpr int kRowTop[3] = {104, 256, 408};
-constexpr int kHotPad = 4;
-constexpr int kInfoTop = 560;   // info band below the grid
-constexpr int kInfoH = 134;
-constexpr int kPillTop = 708;
-
-int cellX(int col) { return kMargin + col * (kCell + kGap); }
-int cellY(int row) { return kRowTop[row]; }
 
 }  // namespace
 
@@ -75,8 +65,12 @@ void RemoteActivity::sendRemoteEvent(uint8_t event, uint32_t param, int source) 
   frameSentThisLoop_ = true;
   lastSendMs_ = now;
   lastSource_ = source;
-  LOG_INF("REMOTE", "REMOTE_EVT seq=%u event=%u len=%u param=%u notify=%s",
-          (unsigned)(seq_ - 1), (unsigned)event, (unsigned)REMOTE_EVT_LEN, (unsigned)param,
+  // R6 §4: side physical keys have no on-screen label; annotate the event=5/6
+  // log line so the volume+/volume- path stays auditable.
+  const char* volNote = event == REMOTE_EVT_VOL_UP ? "(vol+)"
+                        : event == REMOTE_EVT_VOL_DOWN ? "(vol-)" : "";
+  LOG_INF("REMOTE", "REMOTE_EVT seq=%u event=%u%s len=%u param=%u notify=%s",
+          (unsigned)(seq_ - 1), (unsigned)event, volNote, (unsigned)REMOTE_EVT_LEN, (unsigned)param,
           queued ? "queued" : "err");
   if (!queued) LOG_INF("REMOTE", "not_ready (STATUS CCCD unsubscribed or link down)");
   requestUpdate();
@@ -123,28 +117,47 @@ bool RemoteActivity::handlePhysicalKeys() {
   return false;
 }
 
+void RemoteActivity::requestExitWithConfirmation() {
+  // R6 §3: header-band tap (arrow / title / blank) opens a LOCAL confirmation.
+  // No 24B frame, no protocol change. Confirm -> the same esp_restart() path
+  // R1 uses to leave the one-shot REMOTE boot mode; cancel -> stay here.
+  if (exitConfirmPending_) return;
+  exitConfirmPending_ = true;
+  const std::string heading = tr(STR_REMOTE_EXIT_TITLE);
+  const std::string body = tr(STR_REMOTE_EXIT_BODY);
+  startActivityForResult(
+      std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body, tr(STR_CANCEL),
+                                             tr(STR_REMOTE_EXIT_CONFIRM)),
+      [this](const ActivityResult& result) {
+        exitConfirmPending_ = false;
+        if (result.isCancelled) {
+          requestUpdate();
+          return;
+        }
+        LOG_INF("REMOTE", "header exit confirmed: restart to normal boot mode");
+        esp_restart();
+      });
+}
+
 bool RemoteActivity::handleTouchGrid() {
   int tx = 0, ty = 0;
   if (!mappedInput.wasScreenTapped(tx, ty)) return false;
 
-  // Header back arrow (top-left band) -> force exit.
-  if (ty < 60 && tx < 70) {
-    LOG_INF("REMOTE", "header back tap: exit");
-    esp_restart();
+  // R6 §3: the FULL header band x=[0,480] y=[44,86] is one "back" target.
+  // The production hit test lives in RemoteLayout.h and is shared verbatim
+  // with the host-side assertions, so painter and dispatcher cannot drift.
+  const L::Zone zone = L::hitTest(tx, ty);
+  if (zone == L::Zone::Header) {
+    LOG_INF("REMOTE", "header band tap (%d,%d): exit confirmation", tx, ty);
+    requestExitWithConfirmation();
     return true;
   }
 
   // Two mode pills (video / mouse). Tap the OTHER pill = switch mode locally
   // (no frame); tap the CURRENT pill = no action. Long-press current pill is
-  // handled in loop() via wasLongPressed(Confirm,600) -> cycle step.
-  const int pillW = 180, pillH = 40;
-  const int pillVideoX = 40, pillMouseX = kScreenW - 40 - pillW;
-  const bool inVideo = tx >= pillVideoX - kHotPad && tx < pillVideoX + pillW + kHotPad &&
-                       ty >= kPillTop - kHotPad && ty < kPillTop + pillH + kHotPad;
-  const bool inMouse = tx >= pillMouseX - kHotPad && tx < pillMouseX + pillW + kHotPad &&
-                       ty >= kPillTop - kHotPad && ty < kPillTop + pillH + kHotPad;
-  if (inVideo || inMouse) {
-    const uint8_t target = inMouse ? 1 : 0;
+  // handled in loop() via wasScreenLongPress() -> cycle step.
+  if (zone == L::Zone::PillVideo || zone == L::Zone::PillMouse) {
+    const uint8_t target = zone == L::Zone::PillMouse ? 1 : 0;
     if (target != mode_) {
       mode_ = target;
       LOG_INF("REMOTE", "mode switch -> %s (local, no frame)", mode_ ? "mouse" : "video");
@@ -153,15 +166,13 @@ bool RemoteActivity::handleTouchGrid() {
     return true;  // current pill tap = no action, still consumed
   }
 
-  // 3x3 grid tap (hot zone expanded by kHotPad on all sides).
-  for (int row = 0; row < 3; ++row) {
-    for (int col = 0; col < 3; ++col) {
-      const int x = cellX(col), y = cellY(row);
-      if (tx >= x - kHotPad && tx < x + kCell + kHotPad && ty >= y - kHotPad && ty < y + kCell + kHotPad) {
-        const int cell = row * 3 + col;
-        sendRemoteEvent(gridEvent(cell), gridParam(mode_, cell), 200 + cell);
-        return true;
-      }
+  // 3x3 grid: per-cell hitbox derived from the shared layout (visual +/- 4,
+  // row-1 top clipped to the 92 buffer edge). Event/param mapping untouched.
+  if (zone == L::Zone::Grid) {
+    const int cell = L::gridCellAt(tx, ty);
+    if (cell >= 0) {
+      sendRemoteEvent(gridEvent(cell), gridParam(mode_, cell), 200 + cell);
+      return true;
     }
   }
   return false;
@@ -188,12 +199,8 @@ void RemoteActivity::loop() {
   if (mappedInput.hasTouch()) {
     int lx = 0, ly = 0;
     if (mappedInput.wasScreenLongPress(lx, ly)) {
-      const int pillW = 180, pillH = 40;
-      const int pillVideoX = 40, pillMouseX = kScreenW - 40 - pillW;
-      const bool inVideo = lx >= pillVideoX - kHotPad && lx < pillVideoX + pillW + kHotPad &&
-                           ly >= kPillTop - kHotPad && ly < kPillTop + pillH + kHotPad;
-      const bool inMouse = lx >= pillMouseX - kHotPad && lx < pillMouseX + pillW + kHotPad &&
-                           ly >= kPillTop - kHotPad && ly < kPillTop + pillH + kHotPad;
+      const bool inVideo = L::inside(lx, ly, L::pillHit(false));
+      const bool inMouse = L::inside(lx, ly, L::pillHit(true));
       if (inVideo || inMouse) {
         // Long-press is meaningful on the CURRENT pill only; on the other pill
         // treat it as a mode switch (tap semantics) to avoid surprise.
@@ -229,43 +236,42 @@ void RemoteActivity::render(RenderLock&& lock) {
 void RemoteActivity::paint(RenderLock& /*lock*/) {
   renderer.clearScreen();
 
-  // Header: back arrow + title.
-  renderer.drawText(UI_12_FONT_ID, 18, 40, "<", true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, 60, 40, "遥控器", true, EpdFontFamily::BOLD);
+  // Header visual band 44-88 (the hit box is 44-86, full width).
+  renderer.drawText(UI_12_FONT_ID, 18, 58, "<", true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, 60, 58, "遥控器", true, EpdFontFamily::BOLD);
 
-  // 3x3 grid.
+  // 3x3 grid: visual 92-498, key 144x130, row gap 8.
   for (int row = 0; row < 3; ++row) {
     for (int col = 0; col < 3; ++col) {
-      const int x = cellX(col), y = cellY(row);
-      renderer.drawRect(x, y, kCell, kCell, true);  // normal: thin frame
+      const int x = L::kColX[col], y = L::kRowTop[row];
+      renderer.drawRect(x, y, L::kCellW, L::kCellH, true);  // normal: thin frame
       const char* label = gridLabel(mode_, row * 3 + col);
       const int tw = renderer.getTextWidth(NOTOSANS_14_FONT_ID, label);
-      renderer.drawText(NOTOSANS_14_FONT_ID, x + (kCell - tw) / 2, y + kCell / 2 - 10, label);
+      renderer.drawText(NOTOSANS_14_FONT_ID, x + (L::kCellW - tw) / 2,
+                        y + L::kCellH / 2 - 10, label);
     }
   }
 
-  // Two mode pills; current one inverted + thick frame.
-  const int pillW = 180, pillH = 40;
-  const int pillVideoX = 40, pillMouseX = kScreenW - 40 - pillW;
+  // Two mode pills, region 516-568 (box 180x40 at y=516); current inverted + thick frame.
   auto drawPill = [&](int x, const char* label, bool active) {
     if (active) {
-      renderer.fillRect(x, kPillTop, pillW, pillH, true);        // inverted fill
-      renderer.drawRect(x, kPillTop, pillW, pillH, 2, false);    // thick frame
+      renderer.fillRect(x, L::kPillTop, L::kPillW, L::kPillH, true);        // inverted fill
+      renderer.drawRect(x, L::kPillTop, L::kPillW, L::kPillH, 2, false);    // thick frame
       const int tw = renderer.getTextWidth(NOTOSANS_14_FONT_ID, label);
-      renderer.drawText(NOTOSANS_14_FONT_ID, x + (pillW - tw) / 2, kPillTop + 12, label, false);
+      renderer.drawText(NOTOSANS_14_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, false);
     } else {
-      renderer.drawRect(x, kPillTop, pillW, pillH, true);        // thin frame
+      renderer.drawRect(x, L::kPillTop, L::kPillW, L::kPillH, true);        // thin frame
       const int tw = renderer.getTextWidth(NOTOSANS_14_FONT_ID, label);
-      renderer.drawText(NOTOSANS_14_FONT_ID, x + (pillW - tw) / 2, kPillTop + 12, label, true);
+      renderer.drawText(NOTOSANS_14_FONT_ID, x + (L::kPillW - tw) / 2, L::kPillTop + 12, label, true);
     }
   };
-  drawPill(pillVideoX, "模式：视频", mode_ == 0);
-  drawPill(pillMouseX, "模式：鼠标", mode_ == 1);
+  drawPill(L::kPillVideoX, "模式：视频", mode_ == 0);
+  drawPill(L::kPillMouseX, "模式：鼠标", mode_ == 1);
 
-  // Info band (134px, four lines): link / ack / step / exit hint.
-  renderer.fillRect(0, kInfoTop, kScreenW, kInfoH, false);
-  const int lh = 24;
-  int ly = kInfoTop + 6;
+  // Info band 574-700 (126px, four lines): link / step / hint / exit.
+  renderer.fillRect(0, L::kInfoTop, L::kScreenW, L::kInfoH, false);
+  const int lh = 28;
+  int ly = L::kInfoTop + 6;
   renderer.drawText(SMALL_FONT_ID, 18, ly, connected_ ? "已连接 · 可直接按键" : "未连接 · 等待重连"); ly += lh;
   char buf[48];
   snprintf(buf, sizeof(buf), "步长：%s（param=%u）", (step_ == 0 ? "大" : step_ == 1 ? "中" : "小"),

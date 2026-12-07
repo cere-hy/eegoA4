@@ -1,10 +1,13 @@
 #pragma once
 
-// 34-remoteproto: remote-control page. 480x800, 30643 hand-drawn baseline,
-// de-tilted. Touch grid (two-mode 3x3) + two mode pills + side Up/Down +
+// 34-remoteproto / R6: remote-control page. Real panel is 480x768 (the stale
+// dimension cited from XtcTypes.h:31-32 belongs to the XTC file format, not
+// this panel).
+// Touch grid (two-mode 3x3) + two mode pills + side Up/Down +
 // under-screen Left/Back/Right. Every key funnels through one sendRemoteEvent()
 // arbitration point; device only emits 24B frames, all handling is on the APK.
 #include "activities/Activity.h"
+#include "activities/remote/RemoteLayout.h"
 
 #include <cstdint>
 
@@ -29,6 +32,7 @@ class RemoteActivity final : public Activity {
   bool frameSentThisLoop_ = false;
 
   bool connected_ = false;    // snapshot of BLE link for the info band
+  bool exitConfirmPending_ = false;  // R6 §3: guard against stacked exit dialogs
   static constexpr unsigned long kExitHoldMs = 600;  // R1: long-press BACK exit
   static constexpr unsigned long kDebounceMs = 30;   // R4: same-source debounce
 
@@ -37,8 +41,9 @@ class RemoteActivity final : public Activity {
 
   // Input handling split by source; each returns true if it consumed input.
   bool handleBackLongPress();   // R1: wasLongPressed(Back,600) -> esp_restart
-  bool handleTouchGrid();       // 3x3 tap targets + 2 pills + header back arrow
+  bool handleTouchGrid();       // 3x3 tap targets + 2 pills + full-width header band
   bool handlePhysicalKeys();    // side Up/Down + under-screen Left/Back/Right
+  void requestExitWithConfirmation();  // R6 §3: local dialog, no frame
 
   void paint(RenderLock& lock);
 

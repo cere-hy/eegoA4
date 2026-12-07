@@ -688,3 +688,6 @@ STR_PF9L2_UPLOAD_BUSY_BODY: "Switching network will interrupt this transfer. Con
 
 STR_MODE_REMOTE_TITLE: "Remote Control Mode"
 STR_MODE_REMOTE_ENTERING: "Entering Remote Control Mode..."
+STR_REMOTE_EXIT_TITLE: "Exit remote control mode?"
+STR_REMOTE_EXIT_BODY: "The device will restart and return to normal mode."
+STR_REMOTE_EXIT_CONFIRM: "Exit and restart"
