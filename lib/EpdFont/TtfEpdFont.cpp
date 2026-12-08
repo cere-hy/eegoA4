@@ -5,6 +5,7 @@
 
 #include <Logging.h>
 #include <MemoryManager.h>
+#include <RenderPerf.h>  // 41d-M: rasterize bucket
 #include <Utf8.h>
 #include <esp_heap_caps.h>
 
@@ -526,7 +527,9 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
 #if defined(ESP_PLATFORM)
   const uint32_t profT0 = glyphprof::now();
 #endif
+  const uint32_t perfT0 = renderperf::nowUs();
   const freeink::font::GlyphBitmap* g = f.ft->rasterizeGlyph26_6(gid, size26_6);
+  renderperf::addRasterize(renderperf::nowUs() - perfT0);
 #if defined(ESP_PLATFORM)
   glyphprof::add(profT0);
 #endif

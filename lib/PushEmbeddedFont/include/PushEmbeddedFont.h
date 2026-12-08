@@ -151,6 +151,25 @@ struct PageTierCounts {
 void resetPageTiers();
 PageTierCounts pageTiers();
 
+// 41d-M — per-page fallback codepoint histogram. Every codepoint that reaches
+// secondary() (primary cmap miss) is bucketed so the next decision is data-led:
+//   cjk   U+4E00-9FFF  common Han block; a gap here means the built-in cmap /
+//                      fontmap coverage is short — fix coverage, not speed
+//   full  U+3000-303F CJK punctuation + U+FF00-FFEF full-width forms
+//   other everything else (Latin fallback, emoji, rare scripts)
+// The first 32 DISTINCT codepoints are kept as a literal sample. Reset with the
+// tier histogram (same page scope), printed next to the page-tiers line.
+struct FallbackCpsStats {
+  uint32_t cjk;
+  uint32_t full;
+  uint32_t other;
+  uint32_t total;
+  uint32_t distinct;
+  uint32_t sample[32];
+};
+void resetFallbackCps();
+FallbackCpsStats fallbackCps();
+
 // S3c+ global bitmap-font字级回退: wire a global (built-in Noto Sans) font's
 // EpdFontData so a missing codepoint is served per-glyph from tiers ①-③ of the
 // embedded PUSH/FAST face. `data` must be a MUTABLE copy the caller owns. The

@@ -230,7 +230,10 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 }
 
 void ReaderActivity::serviceAdaptiveRefresh() {
-  // 41c-R2: live NVS switch. Off clears any armed refine and leaves draft on.
+  // 41d-M: the refine path is closed. Device verdict: W37F flashed half-white,
+  // black-flashed, and committed twice before one `refine done`. The policy and
+  // NVS switch stay (history + a future wash test), but hal::kDraftLockedOff
+  // keeps this false, so the blocking refresh never runs from the default path.
   refreshPolicy.setRefineEnabled(hal::pageRefineEnabled());
   if (!refreshPolicy.refineEnabled() || !refreshPolicy.isActive()) return;
   const uint32_t now = millis();

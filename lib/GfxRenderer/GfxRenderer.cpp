@@ -8,6 +8,7 @@
 #include <HalGPIO.h>
 #include <Logging.h>
 #include <MemoryManager.h>
+#include <RenderPerf.h>  // 41d-M: traverse / blit buckets
 #include <SdCardFont.h>
 #include <TtfEpdFont.h>
 #include <Utf8.h>
@@ -553,14 +554,26 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
                            const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
                            const bool pixelState, const EpdFontFamily::Style style) {
   if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
+  const EpdFontData* fontData = fontFamily.getData(style);
+  // 41d-M: stage-1 strip cull on the LINE BOX, before any glyph lookup. The
+  // line box (baseline +/- one advanceY) is a conservative envelope: no glyph
+  // reaches past half a line without overlapping the next line anyway, so this
+  // can only over-include a glyph, never drop a visible one. Metrics then
+  // refine the decision at stage 2 below. No-op outside strip mode.
+  if constexpr (rotation == TextRotation::None) {
+    const int lineBox = fontData->advanceY > 0 ? fontData->advanceY : fontData->ascender;
+    if (!renderer.glyphIntersectsStrip(cursorX, cursorY - lineBox, cursorX + 1, cursorY + lineBox)) return;
+  }
   EpdGlyph solidFallback;
+  // 41d-M: traverse bucket — glyph lookup for the glyphs that survived stage 1.
+  const uint32_t perfT0 = renderperf::nowUs();
   const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, solidFallback, style);
+  renderperf::addTraverse(renderperf::nowUs() - perfT0);
   if (!glyph) {
     LOG_ERR("GFX", "No glyph for codepoint %d", cp);
     return;
   }
 
-  const EpdFontData* fontData = fontFamily.getData(style);
   const bool is2Bit = fontData->is2Bit;
   const uint8_t width = glyph->width;
   const uint8_t height = glyph->height;
@@ -637,7 +650,10 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
   const glyphBitmap::Plane plane = mode == BW              ? glyphBitmap::Plane::BW
                                    : mode == GRAYSCALE_MSB ? glyphBitmap::Plane::GrayMSB
                                                            : glyphBitmap::Plane::GrayLSB;
+  // 41d-M: blit bucket — packed 2bpp glyph into the destination plane.
+  const uint32_t perfT0 = renderperf::nowUs();
   glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip);
+  renderperf::addBlit(renderperf::nowUs() - perfT0);
 }
 
 // IMPORTANT: This function is in critical rendering path and is called for every pixel. Please keep it as simple and

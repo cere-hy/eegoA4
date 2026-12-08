@@ -20,6 +20,7 @@
 #include <TtfEpdFont.h>  // S3c+ [EHP-PROF] epdFontProfileDump()
 #include <Memory.h>
 #include <PushEmbeddedFont.h>
+#include <RenderPerf.h>  // 41d-M: [PERF] buckets
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_system.h>
@@ -2445,6 +2446,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // 41d-6-d3: page histogram baseline. Counts every fallback-chain resolution
   // (primary miss → tier①/tier①½/tier②/miss) for THIS page only.
   pushembedfont::resetPageTiers();
+  renderperf::reset();  // 41d-M: per-page rasterize/blit/traverse buckets
   const int fontId = effectiveReaderFontId();
   ImageBlock::clearRenderFailures();
 
@@ -2495,6 +2497,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       tiledGrayscale && !pageHasImages && grayscale.base == HalDisplay::GrayscaleBase::Combined;
   const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
   auto renderGrayscalePass = [&]() {
+    renderperf::countRender();  // 41d-M: every strip re-enters the layout
     if (absoluteImageGrayscale || needsTextGrayscale) {
       page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
     } else {
@@ -2514,6 +2517,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     renderer.clearScreen();
   }
 
+  renderperf::countRender();  // 41d-M: the B/W pass
   page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   renderStatusBar();
   const auto tBwRender = millis();
@@ -2524,6 +2528,29 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     LOG_INF("PFNT", "page tiers: t1=%u t2=%u t3=%u miss=%u missU=%u", static_cast<unsigned>(pageTiers.t1),
             static_cast<unsigned>(pageTiers.t2), static_cast<unsigned>(pageTiers.t3),
             static_cast<unsigned>(pageTiers.miss), static_cast<unsigned>(pageTiers.missU));
+    // 41d-M: the glyph set the primary face could NOT serve, bucketed by block.
+    // A CJK-dominant histogram means a coverage gap (fix cmap/fontmap), not a
+    // rendering-speed problem; a full-width/emoji-dominant one means the
+    // fallback chain (or negative caching) is the target.
+    const auto cps = pushembedfont::fallbackCps();
+    LOG_INF("PFNT", "fallback cps: U+4E00-9FFF=%u full/wide=%u other=%u (total=%u distinct=%u)",
+            static_cast<unsigned>(cps.cjk), static_cast<unsigned>(cps.full), static_cast<unsigned>(cps.other),
+            static_cast<unsigned>(cps.total), static_cast<unsigned>(cps.distinct));
+    for (uint32_t i = 0; i < cps.distinct; i += 8) {
+      char line[8 * 8] = {};
+      char* p = line;
+      const uint32_t end = (cps.distinct - i < 8) ? cps.distinct : i + 8;
+      for (uint32_t k = i; k < end; ++k) p += snprintf(p, 8, "U+%04X ", static_cast<unsigned>(cps.sample[k]));
+      LOG_INF("PFNT", "fallback sample: %s", line);
+    }
+    // 41d-M: the only number this batch exists to produce. pages = page->render
+    // invocations (1 B/W + per-strip grays), so the traverse multiple is visible.
+    const auto& perf = renderperf::counters();
+    LOG_INF("PERF", "rasterize=%llums blit=%llums traverse=%llums planes=%u pages=%u",
+            static_cast<unsigned long long>(perf.rasterizeUs / 1000),
+            static_cast<unsigned long long>(perf.blitUs / 1000),
+            static_cast<unsigned long long>(perf.traverseUs / 1000), static_cast<unsigned>(perf.planes),
+            static_cast<unsigned>(perf.renders));
   };
 
   if (absoluteImageGrayscale) {
@@ -2613,6 +2640,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     const size_t planeBytes = static_cast<size_t>(gwBytes) * gh;
 
     auto renderPlaneToBuffer = [&](const bool lsbPlane, uint8_t* buf) {
+      renderperf::countPlane();  // 41d-M: one full-page gray plane pass
       renderer.setRenderMode(lsbPlane ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
       for (int y = 0; y < gh; y += STRIP_ROWS) {
         const int rows = (gh - y < STRIP_ROWS) ? (gh - y) : STRIP_ROWS;

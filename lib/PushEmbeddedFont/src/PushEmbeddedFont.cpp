@@ -2,6 +2,7 @@
 
 #include <EpdFontData.h>
 #include <Logging.h>
+#include <RenderPerf.h>  // 41d-M: PIF1 cover+pack rasterize bucket
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -39,6 +40,29 @@ std::atomic<bool> g_unavailable{false};
 // (RenderLock serialises build + render), so plain counters are enough.
 PageTierCounts g_pageTiers{};
 
+// 41d-M: per-page fallback codepoint histogram (see header). Same single-task
+// contract as g_pageTiers.
+FallbackCpsStats g_fallbackCps{};
+
+// Bucket one codepoint that the primary face could not serve. Called at the
+// top of secondary(), so it covers every tier (t1/t2/t3/miss) uniformly: this
+// is the set of glyphs the built-in primary is MISSING, which is exactly the
+// coverage question the next batch needs to answer.
+inline void recordFallbackCp(const uint32_t cp) {
+  ++g_fallbackCps.total;
+  if (cp >= 0x4E00u && cp <= 0x9FFFu) {
+    ++g_fallbackCps.cjk;
+  } else if ((cp >= 0x3000u && cp <= 0x303Fu) || (cp >= 0xFF00u && cp <= 0xFFEFu)) {
+    ++g_fallbackCps.full;
+  } else {
+    ++g_fallbackCps.other;
+  }
+  for (uint32_t i = 0; i < g_fallbackCps.distinct; ++i) {
+    if (g_fallbackCps.sample[i] == cp) return;
+  }
+  if (g_fallbackCps.distinct < 32) g_fallbackCps.sample[g_fallbackCps.distinct++] = cp;
+}
+
 // File-static decompressor (~8.3KB) — see S3c P0 stack-overflow fix.
 static tinfl_decompressor g_inflateState;
 
@@ -64,6 +88,11 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   // after a change. No check in the generic draw loop — only here at chain
   // entry, so a font switch re-resolves glyphs that a stale cache had parked.
   if (c) c->refreshIfStale();
+
+  // 41d-M: every codepoint the primary face could not serve lands here, no
+  // matter which tier ends up supplying it. Counting at entry (before the
+  // absent-set short circuit) keeps the histogram honest for repeated misses.
+  recordFallbackCp(cp);
 
   // S3cPF5: confirmed-absent short circuit. A codepoint that already reached
   // tier ④ is known to have NO source; re-running builtin/PIF1/SD rasterising
@@ -125,6 +154,9 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
       const int w = scaledW(rec[2], px);
       const int h = scaledW(rec[3], px);
       if (w > 0 && h > 0 && w <= 72 && h <= 72) {
+        // 41d-M: PIF1 cover expansion + 2bpp pack is the rasterize half of this
+        // tier; time it so the bucket is comparable with the FreeType path.
+        const uint32_t perfT0 = renderperf::nowUs();
         static uint8_t cover[72 * 72];
         for (int y = 0; y < h; ++y)
           for (int x = 0; x < w; ++x) cover[y * w + x] = coverage(rec, w, h, x, y);
@@ -143,6 +175,7 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
           for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) packed[n++] = cov1bit(cover[y * w + x]) ? 0xFF : 0x00;
         }
+        renderperf::addRasterize(renderperf::nowUs() - perfT0);
         const int adv = scaledAdvance(rec[4], px);
         const int left = scaledLeft(s8(rec[0]), px);
         const int top = -scaledTop(s8(rec[1]), px);
@@ -332,7 +365,13 @@ Stats stats() {
 // 41d-6-d3: page histogram plumbing. The reader resets at page start, snapshots
 // after the B/W pass (the gray pass re-rasterises and would double-count), and
 // prints the snapshot next to its "Page render" timing line.
-void resetPageTiers() { g_pageTiers = PageTierCounts{}; }
+void resetPageTiers() {
+  g_pageTiers = PageTierCounts{};
+  g_fallbackCps = FallbackCpsStats{};
+}
 PageTierCounts pageTiers() { return g_pageTiers; }
+
+void resetFallbackCps() { g_fallbackCps = FallbackCpsStats{}; }
+FallbackCpsStats fallbackCps() { return g_fallbackCps; }
 
 }  // namespace pushembedfont

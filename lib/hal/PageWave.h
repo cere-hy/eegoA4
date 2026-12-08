@@ -1,23 +1,24 @@
 #pragma once
 
-// 41c-R2 — reader waveform selection, persisted in NVS.
+// 41c-R2 / 41d-M — reader waveform selection, persisted in NVS.
 //
-//   namespace "cp_wave", key "page_wave": 18 (default) / 24 / 0
-//   namespace "cp_wave", key "refine"   : 0 (default) or 1
+//   namespace "cp_wave", key "page_wave": 18 / 24 / 0
+//   namespace "cp_wave", key "refine"   : 0 / 1
 //
-// page_wave picks the DRAFT frame budget for the reader's page-turn commit:
-// 18 = half the stock frame count, 24 = two thirds, 0 = draft OFF (stock Gray3).
-// On this panel the page turn is the Gray3 transition, so the driver scales that
-// table's frame fields (the FAST bank only serves B/W-only paints). Any value
-// other than 24 or 0 falls back to 18.
+// 41d-M SAFETY STATE: both switches are LOCKED OFF.
 //
-// refine is OFF by default. The refine bank (W37F) is the stock FULL GC family,
-// which flashes every pixel through black; at one wash per 300 ms idle stop that
-// is worse than the ghosting it removes. Enable it only for a deliberate wash
-// test (`CMD:page_refine 1`, persists across reboots).
+// Device verdict on the whole 41c family (2026-12-08):
+//   * G3-18 (half frames): the first page carried the previous page's text
+//     through (ghosting), busy 311 ms — not shippable at any speed.
+//   * G3-24 (two thirds): no perceived speed-up.
+//   * W37F refine: half-white flash, black flash, and a double fire (two W37F
+//     commits before one `refine done`).
+// The reader page turn is back to the stock G3-37 Gray3 table only.
 //
-// This affects ONLY reader page turns; menus, settings, lookup and the remote UI
-// are byte-identical to baseline.
+// The NVS keys and the [WAVE] logging facility stay (41d-M reuses them for
+// measurement), but loadPageWave() and both setters force 0/false and log the
+// stored value so a future waveform can re-use the namespace without a migration.
+// Only the reader is affected; menus/settings/remote stay byte-identical.
 
 #include <Arduino.h>
 #include <FreeInkDisplay.h>
@@ -28,46 +29,50 @@ namespace hal {
 
 inline bool g_pageRefine = false;
 
+// 41d-M: the LUT frame-cut family is closed until a new table is proven on
+// device. Flip only with a fresh design (and a new device verdict).
+inline constexpr bool kDraftLockedOff = true;
+
 inline void loadPageWave() {
-  uint8_t v = 18;
-  uint8_t r = 0;
+  uint8_t storedWave = 0;
+  uint8_t storedRefine = 0;
   Preferences prefs;
   if (prefs.begin("cp_wave", /*readOnly=*/true)) {
-    v = prefs.getUChar("page_wave", 18);
-    r = prefs.getUChar("refine", 0);
+    storedWave = prefs.getUChar("page_wave", 0);
+    storedRefine = prefs.getUChar("refine", 0);
     prefs.end();
   }
-  if (v != 24 && v != 0) v = 18;
+  const uint8_t v = kDraftLockedOff ? 0 : storedWave;
+  const bool r = kDraftLockedOff ? false : (storedRefine != 0);
   freeink::g_pageWaveDraft = v;
-  g_pageRefine = r != 0;
-  LOG_INF("EPD", "page_wave=%u (%s) refine=%u", (unsigned)v, v == 0 ? "draft off" : "draft on",
-          g_pageRefine ? 1u : 0u);
+  g_pageRefine = r;
+  LOG_INF("EPD", "page_wave=%u->%u refine=%u->%u (41d-M locked off, stock G3-37)", (unsigned)storedWave,
+          (unsigned)v, (unsigned)storedRefine, r ? 1u : 0u);
 }
 
-// Persist page_wave and apply it to the next Gray3 commit (no reboot).
+// Persist page_wave (field notes only) and keep the runtime at stock.
 inline void setPageWave(uint8_t v) {
-  if (v != 24 && v != 0) v = 18;
-  freeink::g_pageWaveDraft = v;
   Preferences prefs;
   if (prefs.begin("cp_wave", /*readOnly=*/false)) {
     prefs.putUChar("page_wave", v);
     prefs.end();
   }
-  LOG_INF("EPD", "page_wave=%u (persisted)", (unsigned)v);
+  freeink::g_pageWaveDraft = kDraftLockedOff ? 0 : (v == 24 || v == 18 ? v : 0);
+  LOG_INF("EPD", "page_wave=%u requested, runtime=%u (41d-M)", (unsigned)v,
+          (unsigned)freeink::g_pageWaveDraft);
 }
 
 inline bool pageRefineEnabled() { return g_pageRefine; }
 
-// Persist the switch and apply it live. ReaderActivity re-reads this every loop,
-// so the next idle refine follows immediately without a reboot.
+// Persist the switch (field notes only) and keep the refine path disarmed.
 inline void setPageRefine(bool on) {
-  g_pageRefine = on;
   Preferences prefs;
   if (prefs.begin("cp_wave", /*readOnly=*/false)) {
     prefs.putUChar("refine", on ? 1 : 0);
     prefs.end();
   }
-  LOG_INF("EPD", "page_refine=%u (persisted)", on ? 1u : 0u);
+  g_pageRefine = kDraftLockedOff ? false : on;
+  LOG_INF("EPD", "page_refine=%u requested, runtime=%u (41d-M)", on ? 1u : 0u, g_pageRefine ? 1u : 0u);
 }
 
 }  // namespace hal
