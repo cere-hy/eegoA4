@@ -78,6 +78,12 @@ class TtfEpdFont {
 
   EpdFontFamily family() const;
 
+  // 41f diagnostic only: a static label naming where this face's bytes came
+  // from ("sd-ttf" / "builtin-push" / "builtin-cjk"). Read by the per-page
+  // fault attribution; never affects loading or rendering.
+  void setDiagTag(const char* tag) { diagTag_ = tag ? tag : "?"; }
+  const char* diagTag() const { return diagTag_; }
+
   // 41e diagnostic: does THIS face's cmap carry `cp`? Reads the FreeType cmap
   // only — never rasterises, never caches, never goes through the fallback
   // chain. Used once per reader entry to name the face's actual Han coverage.
@@ -254,6 +260,9 @@ class TtfEpdFont {
     bool wantItalic = false;        // request italic from the source (axis or oblique)
     bool inited = false;            // init attempted (lazy)
     bool ready = false;             // FreeType face live
+    // 41f: hinting class actually installed on this face (set in initFace from
+    // the RenderOptions we request). Observation only — the log line reports it.
+    uint8_t hint = 0;               // index into renderperf::Hint
     bool miniMetadataOnly = false;  // bitmap allocation failed: advance-only glyph inserted
     bool flushed = false;           // flushFace() or trimTail() ran during the current pass
     bool faultFailed = false;       // face init or table grow failed (no corrupt glyph inserted)
@@ -313,7 +322,7 @@ class TtfEpdFont {
   void resolveLigatures(Face& f);  // query GSUB once, build ligGid/ligPairs
   const EpdGlyph* faultGlyph(Face& f, uint32_t codepoint, bool allowFlush = true);
   int8_t faultKern(Face& f, uint32_t leftCp, uint32_t rightCp);
-  static void flushFace(Face& f);
+  static void flushFace(Face& f, uint8_t src = 0);  // 41f: src = glyphdiag::FlushSrc
   static void trimTail(Face& f);
 
   struct FaceLock {
@@ -351,6 +360,8 @@ class TtfEpdFont {
   // S3c secondary glyph source (nullptr for every font except PUSH embedded).
   SecondaryHandler secondary_ = nullptr;
   void* secondaryCtx_ = nullptr;
+  // 41f diagnostic label (static string literal; never owned).
+  const char* diagTag_ = "?";
   // S3c final advance-only source (nullptr for every font except PUSH embedded).
   AdvanceHandler advanceHandler_ = nullptr;
   void* advanceCtx_ = nullptr;

@@ -63,6 +63,27 @@ class GlyphMirror {
   void bumpEpoch();
   uint32_t epoch() const { return epoch_; }
 
+  // 41f diagnostics only: FNV-1a of the primary family name at the last epoch
+  // bump, so a log line can show *which* family the mirror was built for.
+  void setFamilyTag(uint32_t tag) { familyTag_ = tag; }
+  uint32_t familyTag() const { return familyTag_; }
+
+  // 41f: read-only per-page counters (2.3). `lookup` counts every probe,
+  // `hit` the ones that resolved; `reject_full` a full probe window,
+  // `reject_big` a glyph larger than one slot. None of these change what gets
+  // cached or served.
+  struct Stats {
+    uint32_t store = 0;
+    uint32_t lookup = 0;
+    uint32_t hit = 0;
+    uint32_t rejectFull = 0;
+    uint32_t rejectBig = 0;
+  };
+  Stats stats() const { return stats_; }
+  void resetStats() { stats_ = Stats{}; }
+  // 41f: pixel size of the most recent probe (for the log line).
+  uint8_t lastSizePx() const { return lastSizePx_; }
+
   // Release the PSRAM blocks. Called from SdCardFontSystem teardown.
   void shutdown();
 
@@ -103,6 +124,9 @@ class GlyphMirror {
   mutable int used_ = 0;
   uint32_t tick_ = 0;
   uint32_t epoch_ = 1;
+  uint32_t familyTag_ = 0;      // 41f: diagnostic hash of the producing family
+  mutable Stats stats_{};       // 41f: observation only, reset per page by the reader
+  mutable uint8_t lastSizePx_ = 0;  // 41f: most recent probe size
 };
 
 }  // namespace pushembedfont

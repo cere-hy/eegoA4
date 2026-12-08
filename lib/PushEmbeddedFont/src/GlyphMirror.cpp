@@ -48,6 +48,8 @@ bool GlyphMirror::ensureAllocated() const {
 }
 
 bool GlyphMirror::lookup(const uint8_t sizePx, const uint8_t style, const uint32_t cp, Hit& out) const {
+  ++stats_.lookup;
+  lastSizePx_ = sizePx;
   if (!slots_) return false;
   const uint32_t base = hashOf(sizePx, style, cp) % kSlots;
   for (uint32_t i = 0; i < kProbe; ++i) {
@@ -62,6 +64,7 @@ bool GlyphMirror::lookup(const uint8_t sizePx, const uint8_t style, const uint32
       out.adv12_4 = e.adv12_4;
       out.left = e.left;
       out.top = e.top;
+      ++stats_.hit;
       return true;
     }
   }
@@ -71,7 +74,15 @@ bool GlyphMirror::lookup(const uint8_t sizePx, const uint8_t style, const uint32
 bool GlyphMirror::store(const uint8_t sizePx, const uint8_t style, const uint32_t cp, const uint8_t* bmp2bit,
                         const uint8_t w, const uint8_t h, const uint16_t bytes, const int32_t adv12_4,
                         const int16_t left, const int16_t top) {
-  if (!bmp2bit || bytes == 0 || bytes > kSlotBytes) return false;
+  // 41f: every store attempt is counted, including the ones rejected below —
+  // the reject split is how 41g decides between "table too small" and "glyph
+  // too large / probe too shallow".
+  ++stats_.store;
+  lastSizePx_ = sizePx;
+  if (!bmp2bit || bytes == 0 || bytes > kSlotBytes) {
+    if (bytes > kSlotBytes) ++stats_.rejectBig;
+    return false;
+  }
   if (!ensureAllocated()) return false;
 
   const uint32_t base = hashOf(sizePx, style, cp) % kSlots;
@@ -91,7 +102,10 @@ bool GlyphMirror::store(const uint8_t sizePx, const uint8_t style, const uint32_
     if (e.epoch != epoch_ && stale == kSlots) stale = idx;
   }
   if (slot == kSlots) slot = stale;   // reuse a dead-epoch slot
-  if (slot == kSlots) return false;   // probe window full: not mirrored, no loss
+  if (slot == kSlots) {
+    ++stats_.rejectFull;  // probe window full: not mirrored, no loss
+    return false;
+  }
 
   Entry& e = entries_[slot];
   if (e.stamp == 0) ++used_;

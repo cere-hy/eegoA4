@@ -554,6 +554,16 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
                            const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
                            const bool pixelState, const EpdFontFamily::Style style) {
   if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
+  // 41f 2.5: attribute any glyph faulted while placing this character to the
+  // pass that is drawing it. A glyph rasterised once in B/W and again in the
+  // gray pass shows up as two consumers for the same page — the duplicate-work
+  // signal 41g needs. Observation only: the scope just swaps an integer.
+  const renderperf::Consumer pass = renderMode == GfxRenderer::GRAYSCALE_LSB
+                                        ? renderperf::Consumer::RenderGrayLsb
+                                        : renderMode == GfxRenderer::GRAYSCALE_MSB
+                                              ? renderperf::Consumer::RenderGrayMsb
+                                              : renderperf::Consumer::RenderBW;
+  const renderperf::ConsumerScope passScope(pass);
   const EpdFontData* fontData = fontFamily.getData(style);
   // 41d-M: stage-1 strip cull on the LINE BOX, before any glyph lookup. The
   // line box (baseline +/- one advanceY) is a conservative envelope: no glyph

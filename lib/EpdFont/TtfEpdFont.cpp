@@ -5,7 +5,8 @@
 
 #include <Logging.h>
 #include <MemoryManager.h>
-#include <RenderPerf.h>  // 41d-M: rasterize bucket
+#include <RenderPerf.h>  // 41d-M: rasterize bucket; 41f: split + consumer
+#include <GlyphDiag.h>   // 41f: fault/flush attribution
 #include <Utf8.h>
 #include <esp_heap_caps.h>
 
@@ -202,7 +203,7 @@ bool TtfEpdFont::load(const uint16_t pointSize, const bool twoBit, const size_t 
     // consults the lookup tables before anything else, so entries rasterized
     // at a previous size would serve stale metrics — and their bitmaps get
     // overwritten as new-size glyphs refill the arena from offset 0.
-    flushFace(f);
+    flushFace(f, glyphdiag::kFlushLoadFamily);
     // Advance values depend on size26_6_; a reload at a new point size must
     // drop cached advances or measure would disagree with draw.
     freeink::font::PsramVector<Face::AdvanceEntry>().swap(f.advances);
@@ -259,7 +260,7 @@ bool TtfEpdFont::loadVariantOf(TtfEpdFont& master, const uint16_t pointSize, con
     f.inited = false;
     f.ready = false;
     f.initFailures = 0;
-    flushFace(f);
+    flushFace(f, glyphdiag::kFlushSizeChange);
     freeink::font::PsramVector<Face::AdvanceEntry>().swap(f.advances);
     ++advanceGeneration_;                // S3cPF8e-8: invalidate advance rows on variant init
     f.ligPairCount = 0;
@@ -287,6 +288,7 @@ void TtfEpdFont::initFace(Face& f) {
     }
     f.initFailures = 0;
     f.ligPairCount = mf.ligPairCount;
+    f.hint = mf.hint;  // 41f: variants share the master's FT face and load flags
     for (int i = 0; i < 5; ++i) {
       f.ligGid[i] = mf.ligGid[i];
       f.ligPairs[i] = mf.ligPairs[i];
@@ -335,6 +337,10 @@ void TtfEpdFont::initFace(Face& f) {
     freeink::font::FtFont::RenderOptions ro;
     ro.hinting = freeink::font::FtFont::HintingMode::Auto;
     ro.stemDarkening = true;
+    // 41f: record the hinting class that is actually installed (this is the
+    // only setRenderOptions() call in the tree), so the [PERF] line can say
+    // whether "CJK off/light hinting" is even a lever on this face.
+    f.hint = static_cast<uint8_t>(renderperf::Hint::Auto);
     if (!f.ft->setRenderOptions(ro)) {
       LOG_ERR("TTF", "Auto hinting unavailable (FREEINK_FONT_ENABLE_AUTOHINT not compiled)");
     }
@@ -416,7 +422,9 @@ void TtfEpdFont::setupFace(Face& f) {
   f.data.kernHandler = &TtfEpdFont::kernThunk;
 }
 
-void TtfEpdFont::flushFace(Face& f) {
+void TtfEpdFont::flushFace(Face& f, const uint8_t src) {
+  // 41f: attribute the flush before it mutates anything. Pure counter.
+  glyphdiag::noteFlush(static_cast<glyphdiag::FlushSrc>(src));
   f.glyphs.clear();
   f.cps.clear();
   f.slot.clear();
@@ -433,7 +441,7 @@ void TtfEpdFont::flushFace(Face& f) {
 
 void TtfEpdFont::trimTail(Face& f) {
   if (f.miniMetadataOnly || f.tailCap == 0) {
-    flushFace(f);
+    flushFace(f, glyphdiag::kFlushTrimTail);
     return;
   }
   size_t w = 0;
@@ -458,7 +466,7 @@ void TtfEpdFont::clearCache() {
   // Full cache release still happens on memory pressure via releaseResidentCaches().
   // If an allocation failure left incomplete glyphs (miniMetadataOnly), flush so next pass retries.
   for (Face& f : faces_) {
-    if (f.inited && f.miniMetadataOnly) flushFace(f);
+    if (f.inited && f.miniMetadataOnly) flushFace(f, glyphdiag::kFlushMini);
   }
 }
 
@@ -469,7 +477,7 @@ void TtfEpdFont::releaseResidentCaches() {
     f.initFailures = 0;
     // Actually RELEASE the caches (swap-with-empty frees capacity; clear() alone
     // would not).
-    flushFace(f);
+    flushFace(f, glyphdiag::kFlushUnload);
     freeink::font::PsramVector<uint8_t>().swap(f.coreBmp);
     freeink::font::PsramVector<uint8_t>().swap(f.tailBmp);
     freeink::font::PsramVector<EpdGlyph>().swap(f.glyphs);
@@ -499,6 +507,11 @@ void TtfEpdFont::releaseResidentCaches() {
 }
 
 const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool allowFlush) {
+  // 41f 2.1: one counter row per face. `calls` here, then exactly one of
+  // arenaHit / gid0 / raster below — the three exits that matter for the
+  // "is the mirror even reached?" question.
+  const char* diagFace = diagTag_;
+  glyphdiag::faultEnter(diagFace);
   if (!f.inited || (master_ && !master_->faces_[&f - faces_].ready)) initFace(f);
   if (!f.ready) {
     f.faultFailed = true;
@@ -506,14 +519,20 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
   }
   {
     const auto it = std::lower_bound(f.cps.begin(), f.cps.end(), cp);
-    if (it != f.cps.end() && *it == cp) return &f.glyphs[f.slot[static_cast<size_t>(it - f.cps.begin())]];
+    if (it != f.cps.end() && *it == cp) {
+      glyphdiag::faultArenaHit(diagFace);
+      return &f.glyphs[f.slot[static_cast<size_t>(it - f.cps.begin())]];
+    }
   }
 
   // Resolve to a glyph ID: cmap first, then the GSUB result for the ligature
   // presentation codepoints (whose glyphs commonly have no cmap entry at all).
   freeink::font::FtFont::GlyphId gid = f.ft->glyphId(cp);
   if (gid == 0 && cp >= 0xFB00u && cp <= 0xFB04u) gid = f.ligGid[cp - 0xFB00u];
-  if (gid == 0 && cp != REPLACEMENT_GLYPH) return nullptr;
+  if (gid == 0 && cp != REPLACEMENT_GLYPH) {
+    glyphdiag::faultGid0(diagFace);  // this face's own cmap has nothing for cp
+    return nullptr;
+  }
 
   const size_t faceIdx = static_cast<size_t>(&f - faces_);
   FaceLock lock(master_ ? master_ : this, faceIdx);
@@ -527,9 +546,17 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
 #if defined(ESP_PLATFORM)
   const uint32_t profT0 = glyphprof::now();
 #endif
+  // 41f 2.2: split the rasterize bucket. `sd` is the time the streamed-source
+  // read callback spent inside this glyph's FT load (outline bytes from the
+  // PSRAM prefix or SD); `ft` is the remainder (FT_Load_Glyph on cached
+  // tables + FT_Render_Glyph + quantiser). No code path below reads these.
   const uint32_t perfT0 = renderperf::nowUs();
+  const uint32_t sdT0 = renderperf::sdReadTotal();
   const freeink::font::GlyphBitmap* g = f.ft->rasterizeGlyph26_6(gid, size26_6);
-  renderperf::addRasterize(renderperf::nowUs() - perfT0);
+  const uint32_t perfTotal = renderperf::nowUs() - perfT0;
+  renderperf::addRasterizeSplit(perfTotal, renderperf::sdReadTotal() - sdT0, renderperf::currentConsumer(),
+                                static_cast<renderperf::Hint>(f.hint));
+  glyphdiag::faultRaster(diagFace);
 #if defined(ESP_PLATFORM)
   glyphprof::add(profT0);
 #endif
@@ -1091,8 +1118,10 @@ EpdFontFamily TtfEpdFont::family() const {
 
 bool TtfEpdFont::build(const char* utf8, const uint8_t style) {
   if (!loaded_ || utf8 == nullptr || style >= 4) return false;
+  // 41f 2.5: attribute every glyph faulted from here to the prewarm pass.
+  renderperf::ConsumerScope passScope(renderperf::Consumer::Prewarm);
   Face& f = faces_[style];
-  if (f.miniMetadataOnly) flushFace(f);
+  if (f.miniMetadataOnly) flushFace(f, glyphdiag::kFlushMini);
   f.flushed = false;
   f.faultFailed = false;
   const auto* p = reinterpret_cast<const unsigned char*>(utf8);
@@ -1102,13 +1131,15 @@ bool TtfEpdFont::build(const char* utf8, const uint8_t style) {
   if (f.flushed && !f.miniMetadataOnly && !f.faultFailed) {
     if (addCoverage(utf8, style)) return true;
     if (f.miniMetadataOnly || f.faultFailed) return false;
-    flushFace(f);
+    flushFace(f, glyphdiag::kFlushPrewarm);
     return addCoverage(utf8, style);
   }
   return !f.miniMetadataOnly && !f.faultFailed;
 }
 bool TtfEpdFont::addCoverage(const char* utf8, const uint8_t style) {
   if (!loaded_ || utf8 == nullptr || style >= 4) return false;
+  // 41f 2.5: incremental prewarm (idle lookahead) — still the prewarm pass.
+  renderperf::ConsumerScope passScope(renderperf::Consumer::Prewarm);
   Face& f = faces_[style];
   f.flushed = false;
   f.faultFailed = false;

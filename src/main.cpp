@@ -26,6 +26,7 @@ extern "C" void push_test_set_fail_point(int p);  // 000-39b1a-t: test-only, def
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <HeapWatch.h>  // 41f: internal-heap low-water sentinel
 #include <PushEmbeddedFont.h>  // S3c+ global字级 fallback install
 #include <SPI.h>
 #include <TrustedTime.h>
@@ -1159,6 +1160,7 @@ void loop() {
     LOG_INF("MEM", "PSRAM: Free: %zu bytes, Total: %zu bytes, Min Free: %zu bytes, MaxAlloc: %zu bytes",
             psram.freeBytes, psram.totalBytes, psram.minFreeBytes, psram.largestBlockBytes);
 #endif
+    heapwatch::warnIfInternalLow("main-loop");  // 41f: warn only, never intervenes
     lastMemPrint = millis();
   }
 

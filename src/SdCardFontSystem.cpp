@@ -8,6 +8,7 @@
 #include <PushEmbeddedFont.h>
 #include <CjkFacePool.h>
 #include <GlyphMirror.h>  // 41e: cross-page glyph mirror lifetime
+#include <RenderPerf.h>   // 41f: stream-read timing (sd vs PSRAM prefix)
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -154,6 +155,7 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
     return 0;
   }
   f->build(" ");
+  f->setDiagTag("builtin-push");  // 41f: fault attribution label
   // 41d-6-d3: the CJK face is no longer built here. The process-wide pool
   // resolves it by point size, so builtin UI, dictionary and definition-card
   // chains reach the same face. Passing the reader pt warms that face here,
@@ -170,6 +172,7 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
   // 41e: a rebuilt embedded face is a different glyph source; entries the
   // mirror produced from the previous one must not be served for this one.
   pushembedfont::GlyphMirror::instance().bumpEpoch();
+  pushembedfont::GlyphMirror::instance().setFamilyTag(0);  // 41f: built-in primary
 
   // 41d-6-d1 (diagnostic-only): D3 — FreeType module inventory, once at
   // startup (after the first face init has created the shared library).
@@ -772,6 +775,7 @@ void SdCardFontSystem::unloadTtf(GfxRenderer& renderer) {
   // 41e: back on the built-in primary — glyphs mirrored from the SD face must
   // not be served for the embedded face (different outlines for the same cp).
   pushembedfont::GlyphMirror::instance().bumpEpoch();
+  pushembedfont::GlyphMirror::instance().setFamilyTag(0);  // 41f: no SD family
 }
 
 bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& path) {
@@ -813,19 +817,35 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
 // Streamed-source read: serve from the PSRAM prefix cache when the range is
 // there, hit SD only for the tail (glyf outlines). A read straddling the
 // boundary splits across both.
+//
+// 41f: this callback is where a glyph fault waits for its outline bytes.
+// Timing the callback itself (not wrapping the whole rasterize) is what the
+// 41g decision needs: a memcpy from the PSRAM prefix and an SD sector read are
+// different problems with different fixes, so they are reported separately.
 unsigned long SdCardFontSystem::prefixRead(void* ctx, const unsigned long offset, unsigned char* buffer,
                                            const unsigned long count) {
   auto* s = static_cast<TtfSource*>(ctx);
   const unsigned long cached = s->bytes.size();
+  const uint32_t t0 = renderperf::nowUs();
+  unsigned long done = 0;
+  bool fromSd = false;
   if (offset < cached) {
     const unsigned long fromCache = (offset + count <= cached) ? count : cached - offset;
     if (count == 0) return 0;  // seek probe
     memcpy(buffer, s->bytes.data() + offset, fromCache);
-    if (fromCache == count) return count;
-    return fromCache +
+    if (fromCache == count) {
+      renderperf::noteStreamRead(renderperf::nowUs() - t0, /*fromSd=*/false);
+      return count;
+    }
+    fromSd = true;
+    done = fromCache +
            SdCardFontRegistry::halFileRead(&s->file, offset + fromCache, buffer + fromCache, count - fromCache);
+  } else {
+    fromSd = true;
+    done = SdCardFontRegistry::halFileRead(&s->file, offset, buffer, count);
   }
-  return SdCardFontRegistry::halFileRead(&s->file, offset, buffer, count);
+  renderperf::noteStreamRead(renderperf::nowUs() - t0, fromSd);
+  return done;
 }
 
 void SdCardFontSystem::addTtfSources(TtfEpdFont& font) {
@@ -1058,6 +1078,7 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   }
   // Seed the regular face's glyph cache; other styles + glyphs fault on demand.
   ttf_->build(" ");
+  ttf_->setDiagTag("sd-ttf");  // 41f: fault attribution label
 
   ttfFontId_ = computeTtfFontId(family.name.c_str(), size);
   renderer.insertFont(ttfFontId_, ttf_->family());
@@ -1067,6 +1088,7 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
 #endif
   ttfFamily_ = family.name;
   ttfPointSize_ = size;
+  pushembedfont::GlyphMirror::instance().setFamilyTag(fnv1a(family.name.c_str()));  // 41f
   // 41e: a different family (or a clean reload of the same one) invalidates
   // every mirrored glyph — the primary face identity changed.
   pushembedfont::GlyphMirror::instance().bumpEpoch();

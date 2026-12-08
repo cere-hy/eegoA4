@@ -7,6 +7,7 @@
 #include <HalStorage.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
+#include <HeapWatch.h>  // 41f: internal-heap low-water sentinel
 #include <PageWave.h>  // 41c-R2: NVS cp_wave/refine
 #include <TrustedTime.h>
 
@@ -63,6 +64,7 @@ void ReaderActivity::onEnter() {
   // Heap ledger for field crash reports: free vs largest block distinguishes a
   // leak (free falls) from fragmentation (free stable, largest collapses).
   LOG_INF("MEM", "reader enter: free=%u max_block=%u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  heapwatch::warnIfInternalLow("reader-enter");  // 41f: warn only
 
   if (!Storage.exists(bookPath.c_str())) {
     LOG_ERR("READER", "File does not exist: %s", bookPath.c_str());
@@ -121,6 +123,7 @@ void ReaderActivity::onExit() {
   }
 
   LOG_INF("MEM", "reader exit: free=%u max_block=%u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  heapwatch::warnIfInternalLow("reader-exit");  // 41f: warn only
 
   // Flush BEFORE the ReaderExit event: the session's final progress must be
   // durable before a subscriber can act on the exit notification.
