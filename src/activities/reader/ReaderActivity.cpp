@@ -1,5 +1,6 @@
 #include "ReaderActivity.h"
 
+#include <CjkFacePool.h>  // 41e: pin the body CJK face for the session
 #include <FontCacheManager.h>
 #include <FreeInkDisplay.h>  // 41c-R1/R2: freeink::g_pageWave / draft one-shot
 #include <FsHelpers.h>
@@ -83,6 +84,11 @@ void ReaderActivity::onEnter() {
     return;
   }
 
+  // 41e: keep the body-size CJK face resident for the whole session. Without
+  // this the 8/10/12 pt UI faces rotate the 2-slot pool and evict the body
+  // face, which re-rasterised every Han glyph on the next page.
+  pushembedfont::CjkFacePool::instance().pin(SETTINGS.fontPointSize);
+
   // 41c-R2: refine is opt-in (NVS). Draft stays on regardless.
   refreshPolicy.setRefineEnabled(hal::pageRefineEnabled());
   refreshPolicy.onEnter();  // 41c-R1: draft/refine scheduling for this session
@@ -107,6 +113,7 @@ void ReaderActivity::onExit() {
   // before teardown, so no refine is queued after the reader is gone.
   refreshPolicy.onExit();
   ReaderUtils::g_activeRefreshPolicy = nullptr;
+  pushembedfont::CjkFacePool::instance().unpin();  // 41e: UI sizes may evict freely again
 
   // Keep rebuildable font buffers from pinning the heap between reading sessions.
   if (auto* fontCache = renderer.getFontCacheManager()) {

@@ -411,7 +411,11 @@ int EpubReaderActivity::effectiveReaderFontId() const {
   const unsigned mode = static_cast<unsigned>(SETTINGS.pushFontMode);
   if (!lastReaderFontLog_.valid || lastReaderFontLog_.book != bookPath ||
       lastReaderFontLog_.mode != mode || lastReaderFontLog_.fontId != resolved) {
-    LOG_DBG("ERS", "reader font: book=%s mode=%u fontId=%d", bookPath.c_str(), mode, resolved);
+    // 41e: name the face and probe its own Han coverage. The bare hash made a
+    // negative id look like "built-in" and hid the real cause — the primary
+    // face carried no Han glyphs, so every character entered the fallback chain.
+    LOG_DBG("ERS", "reader font: book=%s mode=%u fontId=%d kind=%s han=%d", bookPath.c_str(), mode, resolved,
+            sdFontSystem.fontKindOf(resolved), sdFontSystem.hanCoverageOf(resolved));
     lastReaderFontLog_.valid = true;
     lastReaderFontLog_.book = bookPath;
     lastReaderFontLog_.mode = mode;
@@ -2525,9 +2529,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // same glyphs and would otherwise double every counter.
   const auto pageTiers = pushembedfont::pageTiers();
   const auto logPageTiers = [&pageTiers]() {
-    LOG_INF("PFNT", "page tiers: t1=%u t2=%u t3=%u miss=%u missU=%u", static_cast<unsigned>(pageTiers.t1),
-            static_cast<unsigned>(pageTiers.t2), static_cast<unsigned>(pageTiers.t3),
-            static_cast<unsigned>(pageTiers.miss), static_cast<unsigned>(pageTiers.missU));
+    LOG_INF("PFNT", "page tiers: t0=%u t1=%u t2=%u t3=%u miss=%u missU=%u", static_cast<unsigned>(pageTiers.mirror),
+            static_cast<unsigned>(pageTiers.t1), static_cast<unsigned>(pageTiers.t2),
+            static_cast<unsigned>(pageTiers.t3), static_cast<unsigned>(pageTiers.miss),
+            static_cast<unsigned>(pageTiers.missU));
     // 41d-M: the glyph set the primary face could NOT serve, bucketed by block.
     // A CJK-dominant histogram means a coverage gap (fix cmap/fontmap), not a
     // rendering-speed problem; a full-width/emoji-dominant one means the

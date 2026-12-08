@@ -78,6 +78,11 @@ class TtfEpdFont {
 
   EpdFontFamily family() const;
 
+  // 41e diagnostic: does THIS face's cmap carry `cp`? Reads the FreeType cmap
+  // only — never rasterises, never caches, never goes through the fallback
+  // chain. Used once per reader entry to name the face's actual Han coverage.
+  bool hasGlyph(uint32_t cp) const;
+
   // Per-scope reset (mirrors SdCardFont::clearCache): retains resident glyph
   // data across PrewarmScopes so build() faults only missing glyphs against
   // f.cps and serves page turns from idle-prewarmed glyphs with zero FreeType

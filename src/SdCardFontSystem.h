@@ -52,6 +52,15 @@ class SdCardFontSystem {
   /// Renderer font id of the loaded PUSH font (0 = not loaded yet).
   int pushFontId() const { return pushFontId_; }
 
+  /// 41e diagnostic: classify a renderer font id so the `reader font:` line can
+  /// name the face instead of leaving a bare hash. Never used for control flow.
+  const char* fontKindOf(int fontId) const;
+
+  /// 41e diagnostic: probe 的/一/骄 (U+7684/U+4E00/U+9A84) against the face's own
+  /// cmap and return how many are present (0..3); -1 when the id is not a
+  /// vector face we hold. Pure cmap read: no rasterisation, no fallback.
+  int hanCoverageOf(int fontId) const;
+
   // 000-40c1: builtin UI fallback font id for a given size slot (0 = not built).
   int builtinUiFontId(size_t idx) const { return idx < 3 ? builtinUiIds_[idx] : 0; }
 

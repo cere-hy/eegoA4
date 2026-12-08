@@ -1078,6 +1078,13 @@ bool TtfEpdFont::coverageThunk(void* ctx, const uint32_t codepoint) {
   return codepoint >= 0xFB00u && codepoint <= 0xFB04u && reg.ligGid[codepoint - 0xFB00u] != 0;
 }
 
+bool TtfEpdFont::hasGlyph(const uint32_t cp) const {
+  if (!loaded_) return false;
+  const Face& f = faces_[Regular];
+  if (!f.inited || !f.ready) return false;
+  return f.ft->hasGlyph(cp);
+}
+
 EpdFontFamily TtfEpdFont::family() const {
   return EpdFontFamily(pointSize_, &faces_[0].font, &faces_[1].font, &faces_[2].font, &faces_[3].font);
 }

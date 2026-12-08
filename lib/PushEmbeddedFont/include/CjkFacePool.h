@@ -8,11 +8,13 @@
 // through to PIF1 or the placeholder box. The face is now resolved from here by
 // point size, so every chain reaches it without per-path wiring.
 //
-// Slot policy: two faces max (LRU). A single slot would thrash on every page —
-// body text is 14/16pt while the status bar and dictionary rows are 12pt, so a
-// strict one-face cache would rebuild twice per page turn. Two slots keep the
-// body face and the UI face resident; a third point size (8/10pt menus) evicts
-// the least recently used one.
+// Slot policy: four faces max (LRU), with the reader's body size pinned.
+// Before 41e two slots thrashed: body text is 14/16 pt, the status bar and
+// dictionary rows are 12 pt, and menus/preview walk 8/10 pt — three or four
+// sizes rotate through two slots, so the body face was evicted and rebuilt
+// several times per page and every Han glyph on the page re-rasterised. Four
+// slots cover the realistic size set; pin() additionally guarantees the reader
+// body face is never the eviction victim while a book is open.
 #include <cstddef>
 #include <cstdint>
 
@@ -33,11 +35,16 @@ class CjkFacePool {
   // Drop every face. Called from SdCardFontSystem teardown.
   void shutdown();
 
-  // Diagnostics: number of live faces (0..2).
+  // 41e: mark one point size as never-evict (the reader's body size). 0 clears.
+  // The pinned face still counts as a slot; eviction walks the others.
+  void pin(uint8_t pt);
+  void unpin();
+
+  // Diagnostics: number of live faces (0..kSlots).
   int liveFaces() const;
 
  private:
-  static constexpr int kSlots = 2;
+  static constexpr int kSlots = 4;
   struct Slot {
     TtfEpdFont* face = nullptr;
     uint8_t pt = 0;
@@ -48,6 +55,7 @@ class CjkFacePool {
   void release(Slot& s);
 
   Slot slots_[kSlots];
+  uint8_t pinnedPt_ = 0;
   uint32_t tick_ = 0;
 };
 

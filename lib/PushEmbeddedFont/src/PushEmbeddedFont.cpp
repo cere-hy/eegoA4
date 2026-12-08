@@ -11,6 +11,7 @@
 #include "Pif1Codec.h"
 #include "FallbackChain.h"
 #include "CjkFacePool.h"
+#include "GlyphMirror.h"  // 41e: cross-page glyph cache
 
 #include <algorithm>
 #include <atomic>
@@ -94,6 +95,23 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
   // absent-set short circuit) keeps the histogram honest for repeated misses.
   recordFallbackCp(cp);
 
+  // 41e: cross-page mirror. The face arena that injectGlyph() writes into is
+  // NOT a cache: the CJK pool keeps two faces (reader 16 pt vs status-bar and
+  // menu sizes rotate through them) and the SD reader face is reloaded by
+  // loadTtfFamily(), whose load() flushes every arena. This mirror is keyed by
+  // (pixel size, style, codepoint) and owned here, so a glyph produced once is
+  // served by one memcpy on every later page, no matter which face died.
+  // Epoch guards a real family/size switch (bumped by SdCardFontSystem).
+  const uint8_t glyphPx = static_cast<uint8_t>(font.family().getSizeInPixels() + 0.5f);
+  {
+    GlyphMirror::Hit hit;
+    if (GlyphMirror::instance().lookup(glyphPx, style, cp, hit) && hit.bytes &&
+        font.injectGlyph(style, cp, hit.w, hit.h, hit.bitmap, hit.bytes, hit.adv12_4, hit.left, hit.top)) {
+      ++g_pageTiers.mirror;
+      return true;
+    }
+  }
+
   // S3cPF5: confirmed-absent short circuit. A codepoint that already reached
   // tier ④ is known to have NO source; re-running builtin/PIF1/SD rasterising
   // on every occurrence (and every page) was the super-linear built-in cost.
@@ -115,6 +133,7 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
     const uint8_t* bmp = c->builtinFace->rasterizedBitmap(cp, w, h, bytes, adv, left, top, style < 4 ? style : 0);
     if (bmp && bytes && w <= 72 && h <= 72 &&
         font.injectGlyph(style, cp, w, h, bmp, bytes, adv, left, top)) {
+      GlyphMirror::instance().store(glyphPx, style, cp, bmp, w, h, bytes, adv, left, top);
       ++c->stats.sdHits;  // builtin-vector tier shares the counter bucket
       ++g_pageTiers.t1;
       return true;
@@ -138,6 +157,7 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
     const uint8_t* bmp = cjk->rasterizedBitmap(cp, w, h, bytes, adv, left, top, style < 4 ? style : 0);
     if (bmp && bytes && w <= 72 && h <= 72 &&
         font.injectGlyph(style, cp, w, h, bmp, bytes, adv, left, top)) {
+      GlyphMirror::instance().store(glyphPx, style, cp, bmp, w, h, bytes, adv, left, top);
       ++c->stats.pif1Hits;  // embedded-CJK bucket (reuses an existing counter)
       ++g_pageTiers.t2;
       return true;
@@ -182,6 +202,8 @@ bool secondary(void* ctx, uint32_t cp, uint8_t style, TtfEpdFont& font) {
         const int32_t adv12 = adv << 4;
         if (font.injectGlyph(style, cp, uint8_t(w), uint8_t(h), packed, uint16_t(n), adv12,
                              int16_t(left), int16_t(top))) {
+          GlyphMirror::instance().store(glyphPx, style, cp, packed, uint8_t(w), uint8_t(h), uint16_t(n), adv12,
+                                        int16_t(left), int16_t(top));
           if (c) ++c->stats.pif1Hits;
           ++g_pageTiers.t3;
           return true;

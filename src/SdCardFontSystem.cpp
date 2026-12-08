@@ -7,6 +7,7 @@
 #include <Memory.h>
 #include <PushEmbeddedFont.h>
 #include <CjkFacePool.h>
+#include <GlyphMirror.h>  // 41e: cross-page glyph mirror lifetime
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -62,6 +63,10 @@ SdCardFontSystem::~SdCardFontSystem() {
   // 41d-6-d3: the CJK faces are process-wide now; release them with the font
   // system so a reader-activity exit never leaves a face holding PSRAM.
   pushembedfont::CjkFacePool::instance().shutdown();
+  // 41e: the glyph mirror is keyed by face identity; a teardown means every
+  // entry is stale. Release its PSRAM blocks too (min-free must return to the
+  // pre-reader figure — red line 8 of the 41e order).
+  pushembedfont::GlyphMirror::instance().shutdown();
 }
 
 namespace {
@@ -162,6 +167,9 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
   pushTtf_ = std::move(f);
   pushFontId_ = id;
   pushPt_ = pt;
+  // 41e: a rebuilt embedded face is a different glyph source; entries the
+  // mirror produced from the previous one must not be served for this one.
+  pushembedfont::GlyphMirror::instance().bumpEpoch();
 
   // 41d-6-d1 (diagnostic-only): D3 — FreeType module inventory, once at
   // startup (after the first face init has created the shared library).
@@ -633,6 +641,47 @@ int SdCardFontSystem::resolveFontId(const char* familyName, uint8_t /*pointSize*
   return manager_.getFontId(familyName);
 }
 
+// 41e diagnostic — name the face behind a renderer font id. The `reader font:`
+// line used to print a bare FNV hash, and a negative value was repeatedly read
+// as "built-in" or "SD" without evidence. This makes the classification
+// explicit at the one place that already logs the id.
+const char* SdCardFontSystem::fontKindOf(const int fontId) const {
+  if (fontId == 0) return "none";
+  if (pushFontId_ != 0 && fontId == pushFontId_) return "builtin-push";
+#if CROSSPOINT_VECTOR_FONTS
+  if (ttfFontId_ != 0 && fontId == ttfFontId_) return "sd-ttf";
+#endif
+  if (fontId == NOTOSANS_12_FONT_ID) return "builtin-noto-12";
+  if (fontId == NOTOSANS_14_FONT_ID) return "builtin-noto-14";
+  if (fontId == NOTOSANS_16_FONT_ID) return "builtin-noto-16";
+  if (fontId == NOTOSANS_18_FONT_ID) return "builtin-noto-18";
+  const std::string& cp = manager_.currentFamilyName();
+  if (!cp.empty() && manager_.getFontId(cp) == fontId) return "sd-cpfont";
+  return "unknown";
+}
+
+int SdCardFontSystem::hanCoverageOf(const int fontId) const {
+#if CROSSPOINT_VECTOR_FONTS
+  const TtfEpdFont* f = nullptr;
+  if (pushFontId_ != 0 && fontId == pushFontId_ && pushTtf_) {
+    f = pushTtf_.get();
+  } else if (ttfFontId_ != 0 && fontId == ttfFontId_ && ttf_) {
+    f = ttf_.get();
+  }
+  if (!f) return -1;
+  // 的 / 一 / 骄: a common char both builtin subsets carry, the most frequent
+  // Han, and one that only the 3755-char CJK subset carries.
+  static constexpr uint32_t kProbe[] = {0x7684u, 0x4E00u, 0x9A84u};
+  int n = 0;
+  for (const uint32_t cp : kProbe)
+    if (f->hasGlyph(cp)) ++n;
+  return n;
+#else
+  (void)fontId;
+  return -1;
+#endif
+}
+
 #if CROSSPOINT_VECTOR_FONTS
 
 void SdCardFontSystem::freeTtfSources() {
@@ -720,6 +769,9 @@ void SdCardFontSystem::unloadTtf(GfxRenderer& renderer) {
   ttfFamily_.clear();
   ttfFontId_ = 0;
   ttfPointSize_ = 0;
+  // 41e: back on the built-in primary — glyphs mirrored from the SD face must
+  // not be served for the embedded face (different outlines for the same cp).
+  pushembedfont::GlyphMirror::instance().bumpEpoch();
 }
 
 bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& path) {
@@ -938,6 +990,9 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
       ttf_->setDiagFontId(ttfFontId_);  // DIAG only; stamp for [ADV] trace
 #endif
       ttfPointSize_ = size;
+      // 41e: same family at a new size is a different glyph source (different
+      // ppem ⇒ different bitmaps); mirror entries from the old size are stale.
+      pushembedfont::GlyphMirror::instance().bumpEpoch();
       // S3c-plus2: reader face rebuilt at new size — rewire its fallback ctx.
       refreshSdVectorFallback();
       return;
@@ -1012,6 +1067,9 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
 #endif
   ttfFamily_ = family.name;
   ttfPointSize_ = size;
+  // 41e: a different family (or a clean reload of the same one) invalidates
+  // every mirrored glyph — the primary face identity changed.
+  pushembedfont::GlyphMirror::instance().bumpEpoch();
   // S3c+: keep PUSH/FAST tier③ pointing at the freshly (re)loaded SD face.
   // This also re-arms tier③ after a delete-then-reinstall or a point-size
   // change, so生僻字 keep resolving via SD and never degrade permanently.

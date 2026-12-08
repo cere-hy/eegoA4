@@ -142,6 +142,7 @@ void installInto(TtfEpdFont& pushFont, FallbackContext& ctx, uint8_t cjkPt = 0, 
 // page is drawn by one render pass across several faces (body, status bar, UI
 // fallbacks). Reset at page start, snapshot after the B/W pass, print once.
 struct PageTierCounts {
+  uint32_t mirror; // 41e: served from the cross-page glyph mirror (no rasterise)
   uint32_t t1;     // tier ① builtin.ttf vector produced the glyph
   uint32_t t2;     // tier ①½ embedded CJK vector produced the glyph
   uint32_t t3;     // tier ② PIF1 bitmap produced the glyph

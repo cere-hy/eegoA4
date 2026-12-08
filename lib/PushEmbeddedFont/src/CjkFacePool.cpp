@@ -67,7 +67,9 @@ TtfEpdFont* CjkFacePool::build(uint8_t pt, const char* src) {
   }
   f->build("\xE5\x95\x8A");  // "啊" — warms the cmap/outline path before the first page
 
-  // Pick a free slot first, else evict the least recently used face.
+  // Pick a free slot first, else evict the least recently used face. 41e: the
+  // pinned reader size is never a candidate — that eviction was the per-page
+  // rebuild behind the repeated Han rasterisation.
   Slot* target = nullptr;
   for (Slot& s : slots_) {
     if (!s.face) {
@@ -76,9 +78,13 @@ TtfEpdFont* CjkFacePool::build(uint8_t pt, const char* src) {
     }
   }
   if (!target) {
-    target = &slots_[0];
-    for (Slot& s : slots_)
-      if (s.lastUse < target->lastUse) target = &s;
+    for (Slot& s : slots_) {
+      if (pinnedPt_ != 0 && s.pt == pinnedPt_) continue;
+      if (!target || s.lastUse < target->lastUse) target = &s;
+    }
+  }
+  if (!target) target = &slots_[0];  // every slot pinned: degrade to LRU
+  if (target->face) {
     LOG_INF("PFNT", "cjk evict pt=%u (faces capped at %d)", static_cast<unsigned>(target->pt), kSlots);
     release(*target);
   }
@@ -87,6 +93,15 @@ TtfEpdFont* CjkFacePool::build(uint8_t pt, const char* src) {
   target->lastUse = ++tick_;
   return f;
 }
+
+void CjkFacePool::pin(const uint8_t pt) {
+  if (pinnedPt_ == pt) return;
+  pinnedPt_ = pt;
+  // Warm the pinned size now so the first page turn does not pay for it.
+  if (pt != 0) faceFor(pt, "pin");
+}
+
+void CjkFacePool::unpin() { pinnedPt_ = 0; }
 
 void CjkFacePool::shutdown() {
   for (Slot& s : slots_) release(s);
