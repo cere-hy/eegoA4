@@ -7,13 +7,14 @@
 #include <Memory.h>
 #include <PushEmbeddedFont.h>
 #include <CjkFacePool.h>
-#include <GlyphMirror.h>  // 41e: cross-page glyph mirror lifetime
+#include <FontPsram.h>    // 41g: PSRAM block cache for streamed outlines
 #include <RenderPerf.h>   // 41f: stream-read timing (sd vs PSRAM prefix)
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 
 #include "CrossPointSettings.h"
@@ -64,10 +65,6 @@ SdCardFontSystem::~SdCardFontSystem() {
   // 41d-6-d3: the CJK faces are process-wide now; release them with the font
   // system so a reader-activity exit never leaves a face holding PSRAM.
   pushembedfont::CjkFacePool::instance().shutdown();
-  // 41e: the glyph mirror is keyed by face identity; a teardown means every
-  // entry is stale. Release its PSRAM blocks too (min-free must return to the
-  // pre-reader figure — red line 8 of the 41e order).
-  pushembedfont::GlyphMirror::instance().shutdown();
 }
 
 namespace {
@@ -169,10 +166,6 @@ int SdCardFontSystem::ensurePushFont(GfxRenderer& renderer) {
   pushTtf_ = std::move(f);
   pushFontId_ = id;
   pushPt_ = pt;
-  // 41e: a rebuilt embedded face is a different glyph source; entries the
-  // mirror produced from the previous one must not be served for this one.
-  pushembedfont::GlyphMirror::instance().bumpEpoch();
-  pushembedfont::GlyphMirror::instance().setFamilyTag(0);  // 41f: built-in primary
 
   // 41d-6-d1 (diagnostic-only): D3 — FreeType module inventory, once at
   // startup (after the first face init has created the shared library).
@@ -689,6 +682,7 @@ int SdCardFontSystem::hanCoverageOf(const int fontId) const {
 
 void SdCardFontSystem::freeTtfSources() {
   for (auto& s : ttfSources_) {
+    s.blocks.release();  // 41g: the blocks belong to this file's offsets
     s.bytes.clear();
     freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // actually release
     if (s.file) s.file.close();
@@ -772,10 +766,6 @@ void SdCardFontSystem::unloadTtf(GfxRenderer& renderer) {
   ttfFamily_.clear();
   ttfFontId_ = 0;
   ttfPointSize_ = 0;
-  // 41e: back on the built-in primary — glyphs mirrored from the SD face must
-  // not be served for the embedded face (different outlines for the same cp).
-  pushembedfont::GlyphMirror::instance().bumpEpoch();
-  pushembedfont::GlyphMirror::instance().setFamilyTag(0);  // 41f: no SD family
 }
 
 bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& path) {
@@ -792,6 +782,7 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
     return false;
   }
   TtfSource& s = ttfSources_[style];
+  s.blocks.release();     // 41g: never serve a new file from old blocks
   s.file = std::move(f);  // kept open; prefixRead() reads it on demand
   s.streamed = true;
   // Cache the file's head in PSRAM: an sfnt's per-glyph-fault tables (cmap,
@@ -814,6 +805,129 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
   return true;
 }
 
+// ---- 41g: outline block cache ----------------------------------------------
+// `sd` dominated rasterize 67-79% across fonts (41f), and it is all outside the
+// 1 MiB prefix: one Han glyph faults ~16-20 small reads, each paying a seek in
+// a 25 MB file. A block cache here is the one place that cannot be bypassed —
+// prewarm, B/W and both gray passes all read through this callback.
+namespace {
+// Four style sources at 96 KiB each is the ceiling (384 KiB). A glyph is
+// processed one at a time on the render task, so six blocks already cover the
+// working set; the rest is cross-page reuse. Internal heap is untouched.
+constexpr size_t kBlockCacheBudgetBytes = 4u * 6u * 16u * 1024u;
+size_t g_blockCacheGranted = 0;
+}  // namespace
+
+bool SdCardFontSystem::TtfSource::BlockCache::ensure() {
+  if (data) return true;
+  constexpr size_t kBytes = static_cast<size_t>(kBlocks) * kBlockBytes;
+  if (g_blockCacheGranted + kBytes > kBlockCacheBudgetBytes) return false;
+  void* p = fiFontMalloc(kBytes);
+  if (p == nullptr) return false;
+  data = static_cast<uint8_t*>(p);
+  memset(block, 0, sizeof(block));
+  memset(tick, 0, sizeof(tick));
+  memset(len, 0, sizeof(len));
+  clock = 0;
+  g_blockCacheGranted += kBytes;
+  return true;
+}
+
+const uint8_t* SdCardFontSystem::TtfSource::BlockCache::find(const uint32_t blockNo, uint32_t& outLen) {
+  if (data == nullptr) return nullptr;
+  for (int i = 0; i < kBlocks; ++i) {
+    if (block[i] == blockNo + 1) {
+      tick[i] = ++clock;
+      outLen = len[i];
+      ++hits;
+      return at(i);
+    }
+  }
+  return nullptr;
+}
+
+int SdCardFontSystem::TtfSource::BlockCache::acquire() {
+  int slot = 0;
+  uint32_t oldest = 0xFFFFFFFFu;
+  for (int i = 0; i < kBlocks; ++i) {
+    if (block[i] == 0) {
+      slot = i;
+      break;
+    }
+    if (tick[i] < oldest) {
+      oldest = tick[i];
+      slot = i;
+    }
+  }
+  block[slot] = 0;  // in flight: a failed load leaves the slot empty
+  len[slot] = 0;
+  return slot;
+}
+
+void SdCardFontSystem::TtfSource::BlockCache::commit(const int slot, const uint32_t blockNo, const uint32_t bytes) {
+  block[slot] = blockNo + 1;
+  len[slot] = bytes;
+  tick[slot] = ++clock;
+  ++loads;
+}
+
+void SdCardFontSystem::TtfSource::BlockCache::release() {
+  if (data == nullptr) return;
+  fiFontFree(data);
+  g_blockCacheGranted -= static_cast<size_t>(kBlocks) * kBlockBytes;
+  data = nullptr;
+  memset(block, 0, sizeof(block));
+  memset(tick, 0, sizeof(tick));
+  memset(len, 0, sizeof(len));
+  clock = 0;
+  hits = loads = 0;
+}
+
+// Serve [offset, offset+count) from the block cache, loading blocks on miss.
+// Returns bytes served; stops early (caller falls back to a direct read) if a
+// block load fails or the range runs past EOF. A read may straddle two blocks,
+// so the range is served block by block.
+unsigned long SdCardFontSystem::blockRead(TtfSource& s, const unsigned long offset, unsigned char* buffer,
+                                          const unsigned long count) {
+  using BC = TtfSource::BlockCache;
+  if (!s.blocks.ensure()) return SdCardFontRegistry::halFileRead(&s.file, offset, buffer, count);
+
+  unsigned long done = 0;
+  while (done < count) {
+    const unsigned long off = offset + done;
+    const uint32_t blkNo = static_cast<uint32_t>(off / BC::kBlockBytes);
+    const uint32_t inBlk = static_cast<uint32_t>(off % BC::kBlockBytes);
+    unsigned long n = BC::kBlockBytes - inBlk;
+    if (n > count - done) n = count - done;
+
+    uint32_t blkLen = 0;
+    const uint8_t* p = s.blocks.find(blkNo, blkLen);
+    if (p != nullptr) renderperf::noteBlockHit();  // 41g: blk_hit counts block reuse
+    if (p == nullptr || inBlk + n > blkLen) {
+      const unsigned long blockStart = static_cast<unsigned long>(blkNo) * BC::kBlockBytes;
+      if (blockStart >= s.size) break;  // past EOF: nothing more to serve
+      unsigned long want = s.size - blockStart;
+      if (want > BC::kBlockBytes) want = BC::kBlockBytes;
+      const int slot = s.blocks.acquire();
+      const unsigned long got = SdCardFontRegistry::halFileRead(&s.file, blockStart, s.blocks.at(slot), want);
+      if (got != want) break;  // short/failed read: caller falls back
+      s.blocks.commit(slot, blkNo, static_cast<uint32_t>(want));
+      blkLen = static_cast<uint32_t>(want);
+      p = s.blocks.at(slot);
+      if (inBlk + n > blkLen) break;
+    }
+    memcpy(buffer + done, p + inBlk, n);
+    done += n;
+  }
+  // A block load can fail (bad sector, card pulled). Serving the shortfall
+  // straight from the file keeps the ReadFn contract -- FreeType must never see
+  // a short read that a direct read could have satisfied.
+  if (done < count) {
+    done += SdCardFontRegistry::halFileRead(&s.file, offset + done, buffer + done, count - done);
+  }
+  return done;
+}
+
 // Streamed-source read: serve from the PSRAM prefix cache when the range is
 // there, hit SD only for the tail (glyf outlines). A read straddling the
 // boundary splits across both.
@@ -825,24 +939,23 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
 unsigned long SdCardFontSystem::prefixRead(void* ctx, const unsigned long offset, unsigned char* buffer,
                                            const unsigned long count) {
   auto* s = static_cast<TtfSource*>(ctx);
+  if (count == 0) return 0;  // seek probe — FreeType tracks the position itself
   const unsigned long cached = s->bytes.size();
   const uint32_t t0 = renderperf::nowUs();
   unsigned long done = 0;
   bool fromSd = false;
   if (offset < cached) {
     const unsigned long fromCache = (offset + count <= cached) ? count : cached - offset;
-    if (count == 0) return 0;  // seek probe
     memcpy(buffer, s->bytes.data() + offset, fromCache);
     if (fromCache == count) {
       renderperf::noteStreamRead(renderperf::nowUs() - t0, /*fromSd=*/false);
       return count;
     }
     fromSd = true;
-    done = fromCache +
-           SdCardFontRegistry::halFileRead(&s->file, offset + fromCache, buffer + fromCache, count - fromCache);
+    done = fromCache + blockRead(*s, offset + fromCache, buffer + fromCache, count - fromCache);
   } else {
     fromSd = true;
-    done = SdCardFontRegistry::halFileRead(&s->file, offset, buffer, count);
+    done = blockRead(*s, offset, buffer, count);
   }
   renderperf::noteStreamRead(renderperf::nowUs() - t0, fromSd);
   return done;
@@ -1010,9 +1123,6 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
       ttf_->setDiagFontId(ttfFontId_);  // DIAG only; stamp for [ADV] trace
 #endif
       ttfPointSize_ = size;
-      // 41e: same family at a new size is a different glyph source (different
-      // ppem ⇒ different bitmaps); mirror entries from the old size are stale.
-      pushembedfont::GlyphMirror::instance().bumpEpoch();
       // S3c-plus2: reader face rebuilt at new size — rewire its fallback ctx.
       refreshSdVectorFallback();
       return;
@@ -1088,10 +1198,6 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
 #endif
   ttfFamily_ = family.name;
   ttfPointSize_ = size;
-  pushembedfont::GlyphMirror::instance().setFamilyTag(fnv1a(family.name.c_str()));  // 41f
-  // 41e: a different family (or a clean reload of the same one) invalidates
-  // every mirrored glyph — the primary face identity changed.
-  pushembedfont::GlyphMirror::instance().bumpEpoch();
   // S3c+: keep PUSH/FAST tier③ pointing at the freshly (re)loaded SD face.
   // This also re-arms tier③ after a delete-then-reinstall or a point-size
   // change, so生僻字 keep resolving via SD and never degrade permanently.

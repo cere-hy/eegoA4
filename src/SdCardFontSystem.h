@@ -159,6 +159,30 @@ class SdCardFontSystem {
     bool streamed = false;
     unsigned long size = 0;
     bool present = false;
+
+    // 41g: outline block cache. Every glyph byte below the PSRAM prefix is a
+    // seek in a multi-MB file, and one Han glyph faults ~16-20 small reads.
+    // Whole 16 KiB blocks in PSRAM collapse those into one load plus memcpy.
+    // Lazily allocated (PSRAM only), LRU, capped by a process-wide budget so
+    // four style sources can never pre-allocate half a megabyte up front.
+    struct BlockCache {
+      static constexpr uint32_t kBlockBytes = 16u * 1024u;
+      static constexpr int kBlocks = 6;
+      uint8_t* data = nullptr;
+      uint32_t block[kBlocks] = {};  // blockNo + 1; 0 = empty
+      uint32_t tick[kBlocks] = {};
+      uint32_t len[kBlocks] = {};    // valid bytes in that block
+      uint32_t clock = 0;
+      uint32_t hits = 0;    // served from a resident block (41g observation)
+      uint32_t loads = 0;   // blocks fetched from SD
+      bool ensure();                                               // lazy PSRAM alloc
+      const uint8_t* find(uint32_t blockNo, uint32_t& outLen);      // nullptr on miss
+      int acquire();                                                // LRU slot, marks in-flight
+      uint8_t* at(int slot) { return data + static_cast<size_t>(slot) * kBlockBytes; }
+      void commit(int slot, uint32_t blockNo, uint32_t bytes);
+      void release();
+    };
+    BlockCache blocks;
   };
 
   // S3cPF6: build (or load from /.crosspoint/fontmap) the load-time
@@ -166,6 +190,10 @@ class SdCardFontSystem {
   // any failure — the caller then runs the ordinary fallback chain. Built once
   // per distinct file (keyed by path-tag + mtime + size), never on the draw path.
   std::shared_ptr<epd::FontMap> ensureFontMap(TtfSource& src, const std::string& keyTag);
+
+  // 41g: SD-side read with the outline block cache in front. Falls back to a
+  // direct file read whenever the cache is unavailable or a block load fails.
+  static unsigned long blockRead(TtfSource& s, unsigned long offset, unsigned char* buffer, unsigned long count);
 
   // Active TTF font (at most one reader-size vector family loaded at a time).
   std::unique_ptr<TtfEpdFont> ttf_;

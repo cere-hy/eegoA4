@@ -22,7 +22,6 @@
 #include <PushEmbeddedFont.h>
 #include <GlyphDiag.h>   // 41f: fault/flush attribution
 #include <HeapWatch.h>   // 41f: internal-heap low-water sentinel
-#include <GlyphMirror.h> // 41f: mirror counters
 #include <RenderPerf.h>  // 41d-M: [PERF] buckets; 41f: split + consumer
 #include <TrustedTime.h>
 #include <WiFi.h>
@@ -2455,9 +2454,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // (primary miss → tier①/tier①½/tier②/miss) for THIS page only.
   pushembedfont::resetPageTiers();
   renderperf::reset();  // 41d-M: per-page rasterize/blit/traverse buckets
-  // 41f: per-page attribution counters (fault exits, mirror probes, flushes).
+  // 41f: per-page attribution counters (fault exits, flushes).
   glyphdiag::resetPage();
-  pushembedfont::GlyphMirror::instance().resetStats();
   const int fontId = effectiveReaderFontId();
   ImageBlock::clearRenderFailures();
 
@@ -2539,7 +2537,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // B/W-pass readings; the grayscale pass re-faults the same glyphs and would
   // double every number without this snapshot.
   const glyphdiag::FaultTable pageFaults = glyphdiag::faults();
-  const auto mirrorStats = pushembedfont::GlyphMirror::instance().stats();
   const uint32_t flushLoad = glyphdiag::flushCount(glyphdiag::kFlushLoadFamily);
   const uint32_t flushSize = glyphdiag::flushCount(glyphdiag::kFlushSizeChange);
   const uint32_t flushUnload = glyphdiag::flushCount(glyphdiag::kFlushUnload);
@@ -2547,10 +2544,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const uint32_t flushMini = glyphdiag::flushCount(glyphdiag::kFlushMini);
   const uint32_t flushPrewarm = glyphdiag::flushCount(glyphdiag::kFlushPrewarm);
   const auto logPageTiers = [&]() {
-    LOG_INF("PFNT", "page tiers: t0=%u t1=%u t2=%u t3=%u miss=%u missU=%u", static_cast<unsigned>(pageTiers.mirror),
-            static_cast<unsigned>(pageTiers.t1), static_cast<unsigned>(pageTiers.t2),
-            static_cast<unsigned>(pageTiers.t3), static_cast<unsigned>(pageTiers.miss),
-            static_cast<unsigned>(pageTiers.missU));
+    LOG_INF("PFNT", "page tiers: t1=%u t2=%u t3=%u miss=%u missU=%u", static_cast<unsigned>(pageTiers.t1),
+            static_cast<unsigned>(pageTiers.t2), static_cast<unsigned>(pageTiers.t3),
+            static_cast<unsigned>(pageTiers.miss), static_cast<unsigned>(pageTiers.missU));
     // 41d-M: the glyph set the primary face could NOT serve, bucketed by block.
     // A CJK-dominant histogram means a coverage gap (fix cmap/fontmap), not a
     // rendering-speed problem; a full-width/emoji-dominant one means the
@@ -2591,16 +2587,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
               static_cast<unsigned>(fr.arenaHit), static_cast<unsigned>(fr.gid0), static_cast<unsigned>(fr.calls),
               static_cast<unsigned>(fr.raster));
     }
-    // 41f 2.3 — is the mirror even being consulted, and is its table filling?
-    const auto& mirror = pushembedfont::GlyphMirror::instance();
-    LOG_INF("DIAG",
-            "mirror: store=%u lookup=%u hit=%u reject_full=%u reject_big=%u slots_used=%d/%d sizePx=%u fam=%08x "
-            "epoch=%u",
-            static_cast<unsigned>(mirrorStats.store), static_cast<unsigned>(mirrorStats.lookup),
-            static_cast<unsigned>(mirrorStats.hit), static_cast<unsigned>(mirrorStats.rejectFull),
-            static_cast<unsigned>(mirrorStats.rejectBig), mirror.count(), pushembedfont::GlyphMirror::kSlots,
-            static_cast<unsigned>(mirror.lastSizePx()), static_cast<unsigned>(mirror.familyTag()),
-            static_cast<unsigned>(mirror.epoch()));
     // 41f 2.4 — an arena wipe inside a chapter with no font/size switch is the
     // hidden caller that would defeat every cross-page cache; name its source.
     const uint32_t flushUnknown = flushTrim + flushMini + flushPrewarm;
@@ -2621,9 +2607,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
             static_cast<unsigned>(perf.consumerCalls[static_cast<int>(renderperf::Consumer::RenderGrayLsb)]),
             static_cast<unsigned>(perf.consumerCalls[static_cast<int>(renderperf::Consumer::RenderGrayMsb)]));
     // 41f 2.2 — split the stream wait: PSRAM-prefix memcpy vs a real SD read.
-    LOG_INF("DIAG", "fio: prefix=%llums sd=%llums calls=%u",
+    LOG_INF("DIAG", "fio: prefix=%llums sd=%llums calls=%u blk_hit=%u",
             static_cast<unsigned long long>(perf.streamPrefixUs / 1000),
-            static_cast<unsigned long long>(perf.streamSdUs / 1000), static_cast<unsigned>(perf.streamCalls));
+            static_cast<unsigned long long>(perf.streamSdUs / 1000), static_cast<unsigned>(perf.streamCalls),
+            static_cast<unsigned>(perf.blkHits));
   };
 
   if (absoluteImageGrayscale) {

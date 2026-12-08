@@ -4,8 +4,8 @@
 // Two questions this batch must answer with data instead of inference:
 //   2.1  When a Han page spends 200 ms+ in faultGlyph(), is the glyph coming
 //        out of the face arena (hot) or is the face's own FreeType cmap
-//        supplying it (which means the GlyphMirror never runs, because the
-//        mirror is only consulted after the primary cmap reports gid 0)?
+//        supplying it (which is the case the 41e mirror could never serve:
+//        it was only consulted after the primary cmap reported gid 0).
 //   2.4  Inside one chapter, with no font/size switch, does flushFace() run
 //        anyway? Every flush zeroes the face arena, so a hidden caller there
 //        would explain why injected glyphs never survive a page turn.

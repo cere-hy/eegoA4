@@ -51,6 +51,7 @@ struct Counters {
   uint64_t streamPrefixUs = 0;                // read callback: served from the PSRAM prefix (memcpy)
   uint64_t streamSdUs = 0;                    // read callback: went to the SD file
   uint32_t streamCalls = 0;                   // read callback: non-seek invocations
+  uint32_t blkHits = 0;                       // 41g: SD-side reads served by a cached block
 };
 
 inline Counters& counters() {
@@ -96,6 +97,10 @@ inline uint32_t sdReadTotal() { return sdAccum(); }
 
 // Split of the callback time: `fromSd` = the range missed the PSRAM prefix and
 // hit the SD file. Also feeds the cumulative total consumed by rasterize.
+// 41g: a block-cache hit on the SD side of the read callback. Counted per read
+// (not per byte) so the ratio against streamCalls is directly readable.
+inline void noteBlockHit() { ++counters().blkHits; }
+
 inline void noteStreamRead(uint32_t us, bool fromSd) {
   Counters& c = counters();
   ++c.streamCalls;
