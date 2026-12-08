@@ -1,11 +1,12 @@
 #include "ReaderActivity.h"
 
 #include <FontCacheManager.h>
-#include <FreeInkDisplay.h>  // 41c-R1: freeink::g_pageWave
+#include <FreeInkDisplay.h>  // 41c-R1/R2: freeink::g_pageWave / draft one-shot
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
+#include <PageWave.h>  // 41c-R2: NVS cp_wave/refine
 #include <TrustedTime.h>
 
 #include <algorithm>
@@ -82,6 +83,8 @@ void ReaderActivity::onEnter() {
     return;
   }
 
+  // 41c-R2: refine is opt-in (NVS). Draft stays on regardless.
+  refreshPolicy.setRefineEnabled(hal::pageRefineEnabled());
   refreshPolicy.onEnter();  // 41c-R1: draft/refine scheduling for this session
   ReaderUtils::g_activeRefreshPolicy = &refreshPolicy;
   requestUpdate();
@@ -227,25 +230,31 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 }
 
 void ReaderActivity::serviceAdaptiveRefresh() {
-  if (!refreshPolicy.isActive() || !refreshPolicy.shouldRefine(millis())) return;
+  // 41c-R2: live NVS switch. Off clears any armed refine and leaves draft on.
+  refreshPolicy.setRefineEnabled(hal::pageRefineEnabled());
+  if (!refreshPolicy.refineEnabled() || !refreshPolicy.isActive()) return;
   const uint32_t now = millis();
+  if (!refreshPolicy.shouldRefine(now)) return;
+  LOG_INF("WAVE", "refine trig delay=%ums", (unsigned)refreshPolicy.refineDelayMs());
   refreshPolicy.beginRefine(now);
-  freeink::g_pageWave = 37;  // W37F: full-drive wash (~467 ms), not the differential FAST bank
+  freeink::g_pageWave = 37;  // W37F: full-drive wash (FULL GC family, flashes black)
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   freeink::g_pageWave = 0;
-  // A page-turn key still held when the blocking W37 lands means this refine
-  // was unwanted; the queued press is handled on the next loop and not lost.
-  const bool interrupted =
+  const uint32_t ms = millis() - now;
+  // Blocking refresh: this is "a page key was still held when 0x12 returned",
+  // not "the refine was cut short". The press is consumed on the next loop.
+  const bool keyHeld =
       mappedInput.isPressed(MappedInputManager::Button::PageForward) ||
       mappedInput.isPressed(MappedInputManager::Button::PageBack) ||
       mappedInput.isPressed(MappedInputManager::Button::ScreenLeft) ||
       mappedInput.isPressed(MappedInputManager::Button::ScreenRight);
-  refreshPolicy.endRefine(interrupted);
-  // A refine washes the page like a full refresh; reset the periodic counter so
-  // the two never double up.
-  pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
-  LOG_INF("EPD", "refine W37 %s delay=%ums", interrupted ? "interrupted" : "clean",
+  if (keyHeld) LOG_INF("WAVE", "refine key=hit block_ms=%u", (unsigned)ms);
+  refreshPolicy.endRefine(keyHeld);
+  LOG_INF("WAVE", "refine done ms=%u key=%s delay=%ums", (unsigned)ms, keyHeld ? "held" : "none",
           (unsigned)refreshPolicy.refineDelayMs());
+  // Deliberately NOT touching pagesUntilFullRefresh: on A4 that counter is the
+  // Gray3 band cadence (gray3cleanup::kIntervalPages, 5 pages/band), not the
+  // generic full-refresh period. Overwriting it would break the 3-band sweep.
   requestUpdate();
 }
 

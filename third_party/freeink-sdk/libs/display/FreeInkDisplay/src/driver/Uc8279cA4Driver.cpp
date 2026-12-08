@@ -104,6 +104,7 @@ void Uc8279cA4Driver::ensurePowerOn(EpdBus& bus) {
 }
 
 void Uc8279cA4Driver::loadFullLut(EpdBus& bus) {
+  _waveName = "GC";
   const uint8_t* const lut[] = {A4_UC8279C_LUT_20, A4_UC8279C_LUT_21, A4_UC8279C_LUT_22, A4_UC8279C_LUT_23,
                                 A4_UC8279C_LUT_24};
   for (uint8_t i = 0; i < 5; ++i) {
@@ -114,6 +115,7 @@ void Uc8279cA4Driver::loadFullLut(EpdBus& bus) {
 // Stock's lockscreen pre-clear: the GC waveform with every phase's frame count
 // halved, (b & 0xc0) | (((b & 0x3f) + 1) >> 1) on bytes 1-4 of each 7-byte group.
 void Uc8279cA4Driver::loadHalfFullLut(EpdBus& bus) {
+  _waveName = "GC-half";
   const uint8_t* const lut[] = {A4_UC8279C_LUT_20, A4_UC8279C_LUT_21, A4_UC8279C_LUT_22, A4_UC8279C_LUT_23,
                                 A4_UC8279C_LUT_24};
   for (uint8_t i = 0; i < 5; ++i) {
@@ -135,10 +137,10 @@ void Uc8279cA4Driver::loadFastLut(EpdBus& bus) {
   // table, so non-reader fast paints remain byte-identical to baseline.
   const uint8_t* const* lut;
   switch (g_pageWave) {
-    case 18: lut = A4_UC8279C_WAVE_W18; break;
-    case 24: lut = A4_UC8279C_WAVE_W24; break;
-    case 37: lut = A4_UC8279C_WAVE_W37F; break;
-    default: lut = A4_UC8279C_WAVE_W37; break;
+    case 18: lut = A4_UC8279C_WAVE_W18; _waveName = "W18"; break;
+    case 24: lut = A4_UC8279C_WAVE_W24; _waveName = "W24"; break;
+    case 37: lut = A4_UC8279C_WAVE_W37F; _waveName = "W37F"; break;
+    default: lut = A4_UC8279C_WAVE_W37; _waveName = "W37"; break;
   }
   for (uint8_t i = 0; i < 5; ++i) {
     bus.cmdData(static_cast<uint8_t>(CMD_LUT_VCOM + i), lut[i], A4_UC8279C_LUT_LENGTH);
@@ -150,6 +152,7 @@ void Uc8279cA4Driver::loadFastLut(EpdBus& bus) {
 // left by earlier screens. Record 0x21 (white) gets its last two white pulses
 // lengthened to 6 frames each (stock 0x81, 0x82).
 void Uc8279cA4Driver::loadGrayLut(EpdBus& bus) {
+  _waveName = "GRAY4";
   for (uint8_t i = 0; i < 5; ++i) {
     uint8_t record[A4_UC8279C_GRAY_RECORD_LENGTH];
     memcpy(record, A4_UC8279C_GRAY_LUT + i * A4_UC8279C_GRAY_RECORD_LENGTH, sizeof(record));
@@ -186,8 +189,13 @@ void Uc8279cA4Driver::fillControllerRam(EpdBus& bus, const uint8_t command, cons
 
 void Uc8279cA4Driver::refresh(EpdBus& bus, const uint8_t* bwBaseline) {
   ensurePowerOn(bus);
+  const uint32_t started = millis();
   bus.cmd(CMD_DISPLAY_REFRESH);
   bus.waitBusy(" A4 refresh");
+  // 41c-R2: one line per actual refresh, naming the table that ran. This is the
+  // "did the mechanism run at all" evidence; without it a silent fallback looks
+  // exactly like a fast draft.
+  Serial.printf("[WAVE] refresh wave=%s ms=%lu\n", _waveName, static_cast<unsigned long>(millis() - started));
   // The next differential update diffs against this baseline.
   if (bwBaseline) writeFrame(bus, CMD_DTM1, bwBaseline);
   // Stock V1.0.3 boots with panel power hold on and leaves the rails up after
@@ -353,8 +361,16 @@ void Uc8279cA4Driver::loadGray3Lut(EpdBus& bus, const bool anyBlack, const bool 
     if (r == 4 && !anyWhiteClear) record[2] = A4_UC8279C_GRAY3_NO_WHITE_CLEAR;
     if (r == 2 && !anyBlack) record[1] = A4_UC8279C_GRAY3_NO_BLACK_DRIVE;
     if (r == 3 && !anyBlack) record[2] = A4_UC8279C_GRAY3_NO_BLACK_GRAY;
+    // 41c-R2: draft AFTER the per-page patches, so a patched slot is shortened
+    // too and its level bits survive untouched.
+    if (_gray3Draft) {
+      const uint32_t num = (g_pageWaveDraft == 24) ? 2u : 1u;
+      const uint32_t den = (g_pageWaveDraft == 24) ? 3u : 2u;
+      scaleGray3Frames(record, num, den);
+    }
     bus.cmdData(static_cast<uint8_t>(CMD_LUT_VCOM + r), record, A4_UC8279C_LUT_LENGTH);
   }
+  _waveName = _gray3Draft ? (g_pageWaveDraft == 24 ? "G3-24" : "G3-18") : "G3-37";
 }
 
 void Uc8279cA4Driver::showGray3(EpdBus& bus) {
@@ -372,6 +388,12 @@ void Uc8279cA4Driver::showGray3(EpdBus& bus) {
   bus.cmdData(CMD_VCOM_DATA_INTERVAL, &interval, 1);
   loadGray3Lut(bus, anyBlack, anyWhiteClear);
   refresh(bus);
+  // One-shot: the draft applies to this commit only. Clearing here (not in the
+  // caller) covers every path that reaches a Gray3 commit, including the
+  // history-less first page where the flag was set but honouring it would leave
+  // the base under-driven.
+  _gray3Draft = false;
+  freeink::g_pageDraftGray3 = false;
   const size_t n = static_cast<size_t>(_widthBytes) * _height;
   memcpy(_gray3White, _grayLsb, n);
   memcpy(_gray3Middle, _grayMsb, n);
@@ -390,6 +412,10 @@ void Uc8279cA4Driver::displayGray(EpdBus& bus, const uint8_t* fb, const bool tur
   // never substitute the last rendered bit-plane as a black/white frame.
   const bool overlay = _overlayPass;
   _overlayPass = true;  // overlay unless the next pass is begun as absolute
+  // 41c-R2: capture the pre-commit history before the history-less branch below
+  // resets it; only a differential commit may take the draft frames.
+  const bool hadHistory = _gray3HistoryValid;
+  _gray3Draft = false;
   if (overlay) {
     if (!_grayLsb || !_grayMsb || !_grayBase || !allocateGray3()) {
       if (_basePending) display(bus, _grayBase, nullptr, _cleanupPage ? RefreshMode::Half : RefreshMode::Fast, turnOff);
@@ -439,6 +465,11 @@ void Uc8279cA4Driver::displayGray(EpdBus& bus, const uint8_t* fb, const bool tur
       }
     }
     _nextCleanupBand = gray3cleanup::kFullPanel;
+    // 41c-R2: draft only a steady-state page turn (base already on the glass).
+    // A cleanup pair, and the opening frame whose base is re-paved here, must
+    // keep stock frames or the wash / first paint would be under-driven.
+    // g_pageWaveDraft == 0 is the field kill switch (stock G3-37).
+    _gray3Draft = freeink::g_pageDraftGray3 && hadHistory && !_cleanupPage && g_pageWaveDraft != 0;
     showGray3(bus);
     _basePending = false;
     _cleanupPage = false;

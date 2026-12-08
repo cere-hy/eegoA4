@@ -36,12 +36,15 @@ constexpr uint8_t A4_UC8279C_FAST_LUT_22[A4_UC8279C_LUT_LENGTH] = {0x01, 0xa4, 0
 constexpr uint8_t A4_UC8279C_FAST_LUT_23[A4_UC8279C_LUT_LENGTH] = {0x01, 0x64, 0x00, 0x00, 0x00, 0x01, 0x01};
 constexpr uint8_t A4_UC8279C_FAST_LUT_24[A4_UC8279C_LUT_LENGTH] = {0x01, 0x24, 0x00, 0x00, 0x00, 0x01, 0x01};
 
-// --- 41c-R1: frame-count-scaled fast waveforms ------------------------------
-// W18 (draft default, ~227 ms) and W24 (draft fallback, ~303 ms) are the FAST
-// table with ONLY the 6-bit frame count scaled; every byte's 2-bit level is
-// carried over bit-for-bit, so the electrical bit pattern (VSH/VSL encoding) is
-// untouched and only the phase length shrinks. W37 is the FAST table itself
-// (36 frames on 0x21..0x24, 50 on 0x20) and stays byte-identical.
+// --- 41c-R1/R2: frame-count-scaled waveforms --------------------------------
+// W18 (half, ~227 ms at the old 12.6 ms/frame anchor) and W24 (two thirds) are
+// the FAST table with ONLY the 6-bit frame count scaled; every byte's 2-bit
+// level is carried over bit-for-bit, so the electrical bit pattern is untouched
+// and only the phase length shrinks. 41c-R2 note: an anti-aliased page turn on
+// this panel commits through the Gray3 transition table, NOT this bank; these
+// two only serve B/W-only paints. The reader's draft is applied to Gray3 by
+// scaleGray3Frames() below. W37 is the FAST table itself (36 frames on
+// 0x21..0x24, 50 on 0x20) and stays byte-identical.
 // Speed anchor: ~12.6 ms/frame -> 18f ~227 ms, 24f ~303 ms, 36f ~453-467 ms.
 // The 6-bit / 2-bit split is the same one loadHalfFullLut() relies on:
 // (b & 0xc0) is the drive level, (b & 0x3f) the frame count.
@@ -167,5 +170,17 @@ constexpr uint8_t A4_UC8279C_GRAY3_TRANSITION_LUT[5][A4_UC8279C_GRAY3_RECORD_LEN
 constexpr uint8_t A4_UC8279C_GRAY3_NO_WHITE_CLEAR = 0x90;
 constexpr uint8_t A4_UC8279C_GRAY3_NO_BLACK_DRIVE = 0x4e;
 constexpr uint8_t A4_UC8279C_GRAY3_NO_BLACK_GRAY = 0x09;
+
+// 41c-R2: the reader's real page-turn waveform is this Gray3 transition table,
+// which is differential (unchanged white/middle pixels hold). Drafting it means
+// shortening each 7-byte group's four frame fields, exactly like the FAST banks:
+// levels stay bit-for-bit, unused (0) slots stay unused, a used slot never
+// collapses to 0. Applied AFTER the per-page patches above, so a patched slot
+// is scaled too. 14 bytes = two groups, hence the 7-byte stride.
+constexpr void scaleGray3Frames(uint8_t* record, uint32_t num, uint32_t den) {
+  for (uint8_t g = 0; g + 7 <= A4_UC8279C_GRAY3_RECORD_LENGTH; g += 7) {
+    for (uint8_t k = 1; k <= 4; ++k) record[g + k] = scaleFastFrames(record[g + k], num, den);
+  }
+}
 
 }  // namespace freeink

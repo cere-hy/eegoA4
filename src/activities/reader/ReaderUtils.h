@@ -194,12 +194,13 @@ inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntil
   } else if (HalDisplay::debugWaveMode() == 2) {
     mode = HalDisplay::HALF_REFRESH;
   }
-  // 41c-R1: a reader page turn painted with FAST uses the short draft bank.
-  // HALF (periodic full refresh) keeps the stock path and never arms a refine.
+  // 41c-R2: this helper only sees B/W paints. The anti-aliased page turn commits
+  // through Gray3 (EpubReaderActivity::renderContents) and takes its draft
+  // there; the policy is armed once per painted page in markPageRendered(), so a
+  // page that reaches both paths is still counted once.
   const bool draft =
       (mode == HalDisplay::FAST_REFRESH) && g_activeRefreshPolicy && g_activeRefreshPolicy->isActive();
   if (draft) {
-    g_activeRefreshPolicy->onPageTurn(millis());
     freeink::g_pageWave = freeink::g_pageWaveDraft;  // 18 or 24
     renderer.displayBuffer(mode);  // A4 has no async; LUT is written synchronously
     freeink::g_pageWave = 0;

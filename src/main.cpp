@@ -1219,6 +1219,31 @@ void loop() {
           logSerial.printf("wallpaper_rx_result=%d name=%s\n", res, arg.c_str());
         }
       }
+      // 41c-R2: idle-refine switch (persisted in NVS cp_wave/refine). No arg =
+      // report. Default is 0: W37F is a FULL GC waveform and flashes black.
+      // Usage: CMD:page_refine [0|1]
+      else if (cmd == "page_refine" || cmd.startsWith("page_refine ")) {
+        String arg = (cmd.length() > 11) ? cmd.substring(11) : String();
+        arg.trim();
+        if (arg == "1" || arg == "on") {
+          hal::setPageRefine(true);
+        } else if (arg == "0" || arg == "off") {
+          hal::setPageRefine(false);
+        }
+        logSerial.printf("page_refine=%d\n", hal::pageRefineEnabled() ? 1 : 0);
+      }
+      // 41c-R2: draft frame budget / kill switch, persisted (cp_wave/page_wave).
+      // 18 = half (default), 24 = two thirds, 0 = draft OFF (stock Gray3).
+      // Usage: CMD:page_wave [0|18|24]
+      else if (cmd == "page_wave" || cmd.startsWith("page_wave ")) {
+        String arg = (cmd.length() > 9) ? cmd.substring(9) : String();
+        arg.trim();
+        if (arg.length() > 0) {
+          const int v = arg.toInt();
+          if (v == 0 || v == 18 || v == 24) hal::setPageWave(static_cast<uint8_t>(v));
+        }
+        logSerial.printf("page_wave=%u\n", static_cast<unsigned>(freeink::g_pageWaveDraft));
+      }
 #ifdef PUSH_TEST_INJECT_WRITE_FAIL
       // 000-39b1a-t: test-only. Usage: CMD:push_test_fail <0|1|2|3>
       // 0 = no injection, 1 = cleanPart read fail, 2 = open fail, 3 = write/rename fail.

@@ -1,4 +1,4 @@
-// 41c-R1 — AdaptiveRefreshPolicy state machine, full path coverage.
+// 41c-R2 — AdaptiveRefreshPolicy state machine, full path coverage.
 #include "activities/reader/AdaptiveRefreshPolicy.h"
 
 #include <gtest/gtest.h>
@@ -6,26 +6,35 @@
 using P = reader::AdaptiveRefreshPolicy;
 
 namespace {
+// 41c-R2: refine is opt-in and OFF by default; every test that exercises it has
+// to enable the switch explicitly (this is the black-flash gate).
+P enabled() {
+  P p;
+  p.setRefineEnabled(true);
+  p.onEnter();
+  return p;
+}
+
 // Arm a refine via a page turn, idle out the delay, run it with the outcome.
-void refine(P& p, uint32_t& t, bool interrupted) {
+void refine(P& p, uint32_t& t, bool keyHeldAtEnd) {
   p.onPageTurn(t);
   t += p.refineDelayMs();
   ASSERT_TRUE(p.shouldRefine(t));
   p.beginRefine(t);
-  p.endRefine(interrupted);
+  p.endRefine(keyHeldAtEnd);
 }
 }  // namespace
 
 TEST(AdaptiveRefreshPolicy, InactiveDoesNothing) {
   P p;
+  p.setRefineEnabled(true);
   p.onPageTurn(1000);
   EXPECT_FALSE(p.shouldRefine(5000));
   EXPECT_FALSE(p.isActive());
 }
 
 TEST(AdaptiveRefreshPolicy, RefineFiresAfter300msIdle) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   p.onPageTurn(1000);
   EXPECT_FALSE(p.shouldRefine(1000 + 299));
   EXPECT_TRUE(p.shouldRefine(1000 + 300));
@@ -33,8 +42,7 @@ TEST(AdaptiveRefreshPolicy, RefineFiresAfter300msIdle) {
 }
 
 TEST(AdaptiveRefreshPolicy, NoRefineWhileRefiningOrAfter) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   p.onPageTurn(0);
   p.beginRefine(300);
   EXPECT_FALSE(p.shouldRefine(1000));  // in flight
@@ -43,8 +51,7 @@ TEST(AdaptiveRefreshPolicy, NoRefineWhileRefiningOrAfter) {
 }
 
 TEST(AdaptiveRefreshPolicy, TenDraftsForceRefine) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   uint32_t t = 0;
   for (int i = 0; i < 9; ++i) {
     p.onPageTurn(t);
@@ -56,8 +63,7 @@ TEST(AdaptiveRefreshPolicy, TenDraftsForceRefine) {
 }
 
 TEST(AdaptiveRefreshPolicy, TwoInterruptsBackOffTo600ms) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   uint32_t t = 0;
   refine(p, t, true);
   t += 50;
@@ -67,8 +73,7 @@ TEST(AdaptiveRefreshPolicy, TwoInterruptsBackOffTo600ms) {
 }
 
 TEST(AdaptiveRefreshPolicy, FiveCleanRefinesRecoverTo300ms) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   uint32_t t = 0;
   refine(p, t, true);
   t += 50;
@@ -83,8 +88,7 @@ TEST(AdaptiveRefreshPolicy, FiveCleanRefinesRecoverTo300ms) {
 }
 
 TEST(AdaptiveRefreshPolicy, CleanResetsAbortStreak) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   uint32_t t = 0;
   refine(p, t, true);  // abort 1
   t += 50;
@@ -96,8 +100,7 @@ TEST(AdaptiveRefreshPolicy, CleanResetsAbortStreak) {
 }
 
 TEST(AdaptiveRefreshPolicy, RefineResetsDraftStreak) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   uint32_t t = 0;
   for (int i = 0; i < 4; ++i) {
     p.onPageTurn(t);
@@ -111,8 +114,7 @@ TEST(AdaptiveRefreshPolicy, RefineResetsDraftStreak) {
 }
 
 TEST(AdaptiveRefreshPolicy, ExitResetsEverything) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   uint32_t t = 0;
   refine(p, t, true);
   t += 50;
@@ -127,8 +129,7 @@ TEST(AdaptiveRefreshPolicy, ExitResetsEverything) {
 }
 
 TEST(AdaptiveRefreshPolicy, ReenterAfterExitStartsClean) {
-  P p;
-  p.onEnter();
+  P p = enabled();
   p.onPageTurn(0);
   p.beginRefine(300);
   p.endRefine(false);
@@ -136,4 +137,40 @@ TEST(AdaptiveRefreshPolicy, ReenterAfterExitStartsClean) {
   p.onEnter();
   EXPECT_EQ(p.draftStreak(), 0u);
   EXPECT_FALSE(p.shouldRefine(1000));  // nothing armed since re-enter
+}
+
+// 41c-R2: the W37F refine flashes black and is OFF unless the caller enables it.
+TEST(AdaptiveRefreshPolicy, RefineDisabledByDefault) {
+  P p;
+  p.onEnter();
+  EXPECT_FALSE(p.refineEnabled());
+  uint32_t t = 0;
+  for (int i = 0; i < 12; ++i) {  // even the 10-draft force must not arm
+    p.onPageTurn(t);
+    t += 50;
+  }
+  EXPECT_FALSE(p.shouldRefine(t + 5000));
+  EXPECT_EQ(p.draftStreak(), 0u);
+  EXPECT_EQ(p.refineDelayMs(), 300u);
+}
+
+TEST(AdaptiveRefreshPolicy, DisableClearsPendingAndStreak) {
+  P p = enabled();
+  p.onPageTurn(0);
+  EXPECT_EQ(p.draftStreak(), 1u);
+  p.setRefineEnabled(false);
+  EXPECT_EQ(p.draftStreak(), 0u);
+  EXPECT_FALSE(p.shouldRefine(400));
+  p.setRefineEnabled(true);  // re-enabling alone must not resurrect the turn
+  EXPECT_FALSE(p.shouldRefine(500));
+}
+
+TEST(AdaptiveRefreshPolicy, EnablingNeedsANewTurn) {
+  P p;
+  p.onEnter();
+  p.onPageTurn(0);  // ignored: disabled
+  p.setRefineEnabled(true);
+  EXPECT_FALSE(p.shouldRefine(400));
+  p.onPageTurn(400);
+  EXPECT_TRUE(p.shouldRefine(700));
 }

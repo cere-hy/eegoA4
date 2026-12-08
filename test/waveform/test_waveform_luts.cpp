@@ -9,6 +9,7 @@
 // Build/run:  python3 test/waveform/run_waveform.py
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 #include "Uc8279cA4Luts.h"
 
@@ -55,6 +56,111 @@ static void checkBank(const char* name, const uint8_t* const bank[5], const uint
   static_assert(sizeof(A4_UC8279C_W18_LUT_20) == A4_UC8279C_LUT_LENGTH, "W18 record length");
 }
 
+// 41c-R2: the page turn commits through the Gray3 transition table, not FAST.
+// Drafting it must move ONLY the frame fields (after the per-page patches) and
+// keep every level bit. Stock Gray3 total is 36 frames on the longest record, so
+// x1/2 must land <=18 and x2/3 <=24.
+static int recordTotal(const uint8_t* rec, int len) {
+  int total = 0;
+  for (int g = 0; g + 7 <= len; g += 7)
+    for (int k = 1; k <= 4; ++k) total += rec[g + k] & 0x3f;
+  return total;
+}
+
+static void checkGray3Draft() {
+  for (int r = 0; r < 5; ++r) {
+    for (int patched = 0; patched <= 1; ++patched) {
+      for (int ratio = 0; ratio < 2; ++ratio) {
+        const uint32_t num = ratio == 0 ? 1 : 2;
+        const uint32_t den = ratio == 0 ? 2 : 3;
+        uint8_t base[A4_UC8279C_LUT_LENGTH] = {};
+        std::memcpy(base, A4_UC8279C_GRAY3_TRANSITION_LUT[r], A4_UC8279C_GRAY3_RECORD_LENGTH);
+        if (patched) {
+          if (r == 4) base[2] = A4_UC8279C_GRAY3_NO_WHITE_CLEAR;
+          if (r == 2) base[1] = A4_UC8279C_GRAY3_NO_BLACK_DRIVE;
+          if (r == 3) base[2] = A4_UC8279C_GRAY3_NO_BLACK_GRAY;
+        }
+        uint8_t got[A4_UC8279C_LUT_LENGTH];
+        std::memcpy(got, base, sizeof(got));
+        const int baseTotal = recordTotal(base, A4_UC8279C_GRAY3_RECORD_LENGTH);
+        scaleGray3Frames(got, num, den);
+        for (int i = 0; i < A4_UC8279C_GRAY3_RECORD_LENGTH; ++i) {
+          ++g_checks;
+          const int off = i % 7;
+          const bool frameSlot = off >= 1 && off <= 4;
+          if ((got[i] & 0xc0) != (base[i] & 0xc0)) fail(ratio ? "G3x2/3" : "G3x1/2", r, i, got[i], base[i]);
+          if (!frameSlot && got[i] != base[i]) fail("G3hdr", r, i, got[i], base[i]);
+          if (frameSlot) {
+            const int want = wantFrames(base[i], num, den);
+            if ((got[i] & 0x3f) != want) fail("G3frm", r, i, got[i] & 0x3f, want);
+          }
+        }
+        const int total = recordTotal(got, A4_UC8279C_GRAY3_RECORD_LENGTH);
+        ++g_checks;
+        // 0x21 is the HOLD record (all-zero frames); scaling it must stay 0.
+        // Otherwise per-field rounding-to-nearest may add a frame or two overall.
+        const int ceiling = static_cast<int>(static_cast<long>(baseTotal) * num / den) + 2;
+        if ((baseTotal == 0 && total != 0) || (baseTotal > 0 && (total < 1 || total > ceiling))) {
+          std::printf("FAIL G3 total %d base=%d r=%d patched=%d ratio=%d\n", total, baseTotal, r, patched, ratio);
+          ++g_fail;
+        }
+      }
+    }
+  }
+}
+
+// 41c-R2: settle the 6-bit frame encoding. The SDK's half-frame transform
+// (b&0xc0)|((b&0x3f)+1)>>1 is round-half-up, not a stored "frames-1" undo: the
+// stock FULL bank sums to exactly 62 frames on every record, which is the
+// measured ~780 ms at the 12.6 ms/frame anchor. A stored (frames-1) field would
+// sum to 57 there and could not produce that timing. FAST 0x21..0x24 = 36.
+static void checkFrameEncoding() {
+  const uint8_t* const full[5] = {A4_UC8279C_LUT_20, A4_UC8279C_LUT_21, A4_UC8279C_LUT_22,
+                                  A4_UC8279C_LUT_23, A4_UC8279C_LUT_24};
+  for (int r = 0; r < 5; ++r) {
+    ++g_checks;
+    const int total = recordTotal(full[r], A4_UC8279C_LUT_LENGTH);
+    if (total != 62) {
+      std::printf("FAIL FULL rec 0x%02X total %d != 62\n", 0x20 + r, total);
+      ++g_fail;
+    }
+  }
+  const uint8_t* const fast[5] = {A4_UC8279C_FAST_LUT_20, A4_UC8279C_FAST_LUT_21, A4_UC8279C_FAST_LUT_22,
+                                  A4_UC8279C_FAST_LUT_23, A4_UC8279C_FAST_LUT_24};
+  for (int r = 1; r < 5; ++r) {
+    ++g_checks;
+    if (recordTotal(fast[r], A4_UC8279C_LUT_LENGTH) != 36) {
+      std::printf("FAIL FAST rec 0x%02X total %d != 36\n", 0x20 + r,
+                  recordTotal(fast[r], A4_UC8279C_LUT_LENGTH));
+      ++g_fail;
+    }
+  }
+  ++g_checks;
+  if (recordTotal(A4_UC8279C_FAST_LUT_20, A4_UC8279C_LUT_LENGTH) != 50) {
+    std::printf("FAIL FAST 0x20 total != 50\n");
+    ++g_fail;
+  }
+  for (int r = 1; r < 5; ++r) {
+    ++g_checks;
+    if (recordTotal(A4_UC8279C_WAVE_W18[r], A4_UC8279C_LUT_LENGTH) != 18) {
+      std::printf("FAIL W18 rec 0x%02X total != 18\n", 0x20 + r);
+      ++g_fail;
+    }
+    ++g_checks;
+    if (recordTotal(A4_UC8279C_WAVE_W24[r], A4_UC8279C_LUT_LENGTH) != 24) {
+      std::printf("FAIL W24 rec 0x%02X total != 24\n", 0x20 + r);
+      ++g_fail;
+    }
+  }
+  for (int r = 0; r < 5; ++r) {
+    ++g_checks;
+    if (recordTotal(A4_UC8279C_WAVE_W37F[r], A4_UC8279C_LUT_LENGTH) != 36) {
+      std::printf("FAIL W37F rec 0x%02X total != 36\n", 0x20 + r);
+      ++g_fail;
+    }
+  }
+}
+
 int main() {
   // W37 must be byte-identical to the FAST table (the "一字节不动" clause).
   const uint8_t* const fast[5] = {A4_UC8279C_FAST_LUT_20, A4_UC8279C_FAST_LUT_21, A4_UC8279C_FAST_LUT_22,
@@ -74,6 +180,9 @@ int main() {
   const uint8_t* const full[5] = {A4_UC8279C_LUT_20, A4_UC8279C_LUT_21, A4_UC8279C_LUT_22,
                                   A4_UC8279C_LUT_23, A4_UC8279C_LUT_24};
   checkBank("W37F", A4_UC8279C_WAVE_W37F, full, 37, 62);
+  // 41c-R2: real page-turn table (Gray3) draft + the 6-bit encoding itself.
+  checkGray3Draft();
+  checkFrameEncoding();
   // Full-drive total must land near 37 frames (FULL is 62).
   int w37fTotal = 0;
   for (int g = 0; g + 7 <= A4_UC8279C_LUT_LENGTH; g += 7)

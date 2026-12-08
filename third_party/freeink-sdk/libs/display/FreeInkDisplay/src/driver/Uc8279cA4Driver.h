@@ -96,6 +96,10 @@ class Uc8279cA4Driver : public PanelDriver {
   uint8_t* _gray3Middle = nullptr;
   bool _gray3HistoryValid = false;
   bool _gray3Session = false;  // controller is already set up and powered for Gray3
+  // 41c-R2: this Gray3 commit is a reader draft page (scale its frame fields by
+  // g_pageWaveDraft). Only honoured with a valid history and no cleanup pair.
+  bool _gray3Draft = false;
+  const char* _waveName = "gc";  // table actually loaded, for the [WAVE] line
   int _nextCleanupBand = gray3cleanup::kFullPanel;  // consumed by the next cleanup commit
 };
 

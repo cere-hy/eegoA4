@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Arduino.h>
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -26,7 +28,14 @@ class ReaderActivity : public Activity {
   ReaderSession readerSession;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
-  void markPageRendered() { pageRendered.store(true, std::memory_order_release); }
+  // 41c-R2: arm the idle-refine timer on the page that was actually painted.
+  // AA page turns commit through Gray3 and never reach
+  // ReaderUtils::displayWithRefreshCycle, where 41c-R1 armed it — on device the
+  // policy therefore never armed at all.
+  void markPageRendered() {
+    pageRendered.store(true, std::memory_order_release);
+    if (refreshPolicy.isActive()) refreshPolicy.onPageTurn(millis());
+  }
   void rememberBookOnceRendered();
 
   explicit ReaderActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,

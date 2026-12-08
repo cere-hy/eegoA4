@@ -34,17 +34,26 @@ class PanelDriver;
 // driver headers.
 inline uint8_t g_a4WaveMode = 0;
 
-// 41c-R1: reader draft waveform, persisted under NVS key "page_wave".
-//   18 = W18, 18-frame draft (~227 ms)  <- default
-//   24 = W24, 24-frame draft (~303 ms)  (fallback when W18 looks dirty)
+// 41c-R2: reader draft frame budget, persisted under NVS key "page_wave".
+//   18 = half the stock frames  <- default
+//   24 = two thirds of the stock frames  (fallback when 18 looks dirty)
 // Anything else is treated as 18. Read by hal::loadPageWave() at boot.
+// The AA page turn is the Gray3 commit, so the driver applies this budget to
+// the Gray3 table; the FAST banks of the same name only serve B/W-only paints.
 inline uint8_t g_pageWaveDraft = 18;
 
-// 41c-R1: transient fast-bank selector, read by the A4 driver on every FAST
-// load. 0 = stock FAST table (baseline); 18/24 = draft bank; 37 = W37F full-
-// drive refine bank. The reader sets it around one paint and restores 0, so
-// every non-reader fast paint stays on the stock table (zero diff).
+// 41c-R1/R2: transient fast-bank selector, read by the A4 driver on every FAST
+// load. 0 = stock FAST table (baseline); 18/24 = FAST draft bank (B/W-only
+// pages); 37 = W37F full-drive refine bank. The reader sets it around one paint
+// and restores 0, so every non-reader fast paint stays on the stock table.
 inline uint8_t g_pageWave = 0;
+
+// 41c-R2: one-shot, reader-owned. Set immediately before the Gray3 commit of a
+// page turn; the driver then scales that record's frame fields by
+// g_pageWaveDraft (x1/2 or x2/3) and clears both flags. It is never honoured
+// for the opening frame (no Gray3 history) or for a cleanup pair, and never set
+// outside the reader, so every other screen's Gray3 commit is byte-identical.
+inline bool g_pageDraftGray3 = false;
 
 class FreeInkDisplay {
  public:

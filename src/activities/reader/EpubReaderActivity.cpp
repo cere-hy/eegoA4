@@ -7,6 +7,7 @@
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
+#include <FreeInkDisplay.h>  // 41c-R2: g_pageDraftGray3 one-shot
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <Gray3Cleanup.h>  // 000-51x 41b-11: band count / cleanup cadence
@@ -1081,6 +1082,10 @@ void EpubReaderActivity::loop() {
     finish();
     return;
   }
+
+  // 41c-R2: EpubReaderActivity overrides loop() and never called the base one,
+  // so 41c-R1's serviceAdaptiveRefresh() never ran on device (refine silent).
+  serviceAdaptiveRefresh();
 
   rememberBookOnceRendered();
 
@@ -2428,6 +2433,15 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
                                         const int orientedMarginLeft) {
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto t0 = millis();
+  // 41c-R2: the Gray3 commit IS the page-turn waveform on this panel. Mark it as
+  // a reader draft for the driver (which scales the Gray3 frame fields) and drop
+  // the one-shot right after, so no later screen inherits it. The driver still
+  // refuses the opening frame (no history) and cleanup pairs.
+  auto commitGray3 = [this]() {
+    freeink::g_pageDraftGray3 = refreshPolicy.isActive();
+    renderer.displayGrayBuffer();
+    freeink::g_pageDraftGray3 = false;
+  };
   // 41d-6-d3: page histogram baseline. Counts every fallback-chain resolution
   // (primary miss → tier①/tier①½/tier②/miss) for THIS page only.
   pushembedfont::resetPageTiers();
@@ -2635,7 +2649,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       }
       const auto tGrayWrite = millis();
 
-      renderer.displayGrayBuffer();
+      commitGray3();
       renderer.setRenderMode(GfxRenderer::BW);
       const auto tGrayDisplay = millis();
 
@@ -2690,7 +2704,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         }
         const auto tGrayMsb = millis();
 
-        renderer.displayGrayBuffer();
+        commitGray3();
         renderer.setRenderMode(GfxRenderer::BW);
         const auto tGrayDisplay = millis();
 
@@ -2730,7 +2744,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       renderer.copyGrayscaleMsbBuffers();
       const auto tGrayMsb = millis();
 
-      renderer.displayGrayBuffer();
+      commitGray3();
       const auto tGrayDisplay = millis();
       renderer.setRenderMode(GfxRenderer::BW);
       renderer.restoreBwBuffer();
