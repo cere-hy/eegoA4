@@ -261,5 +261,11 @@ void UiListActivity::render(RenderLock&&) {
     renderUi();
   }
   drawFooter();
-  renderer.displayBuffer();
+  // 41l: non-reader screens (settings, menus, lists) paint with the complete GC
+  // waveform, not the FAST W37 draft. W37 leaves white areas half-saturated;
+  // the reader's differential G3-37 never drives white->white, so that residue
+  // survives as the horizontal grey band seen after closing Settings. GC drives
+  // every pixel through both states and restores saturation. The reader's page
+  // turn (G3-37) and its open-frame GC base are separate paths and untouched.
+  renderer.displayBuffer(HalDisplay::FULL_REFRESH);
 }
