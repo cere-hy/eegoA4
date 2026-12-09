@@ -162,12 +162,15 @@ class SdCardFontSystem {
 
     // 41g: outline block cache. Every glyph byte below the PSRAM prefix is a
     // seek in a multi-MB file, and one Han glyph faults ~16-20 small reads.
-    // Whole 16 KiB blocks in PSRAM collapse those into one load plus memcpy.
+    // Whole blocks in PSRAM collapse those into one load plus memcpy.
+    // 41h: 4 KiB blocks — a Han glyph's glyf record is ~332 B median, 1.1 KiB
+    // p99, so 4 KiB covers ~96% of glyphs entirely; 16 KiB blocks multiplied
+    // the byte traffic ~45x and kept `fio.sd` high even at a 60% hit rate.
     // Lazily allocated (PSRAM only), LRU, capped by a process-wide budget so
-    // four style sources can never pre-allocate half a megabyte up front.
+    // four style sources can never pre-allocate more than a small slice.
     struct BlockCache {
-      static constexpr uint32_t kBlockBytes = 16u * 1024u;
-      static constexpr int kBlocks = 6;
+      static constexpr uint32_t kBlockBytes = 4u * 1024u;
+      static constexpr int kBlocks = 8;
       uint8_t* data = nullptr;
       uint32_t block[kBlocks] = {};  // blockNo + 1; 0 = empty
       uint32_t tick[kBlocks] = {};

@@ -811,16 +811,15 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
 // a 25 MB file. A block cache here is the one place that cannot be bypassed —
 // prewarm, B/W and both gray passes all read through this callback.
 namespace {
-// Four style sources at 96 KiB each is the ceiling (384 KiB). A glyph is
-// processed one at a time on the render task, so six blocks already cover the
-// working set; the rest is cross-page reuse. Internal heap is untouched.
-constexpr size_t kBlockCacheBudgetBytes = 4u * 6u * 16u * 1024u;
+// 41h: the budget is derived from the block geometry, never restated — one
+// source (self) may take one full block set, four style sources at most.
 size_t g_blockCacheGranted = 0;
 }  // namespace
 
 bool SdCardFontSystem::TtfSource::BlockCache::ensure() {
   if (data) return true;
   constexpr size_t kBytes = static_cast<size_t>(kBlocks) * kBlockBytes;
+  constexpr size_t kBlockCacheBudgetBytes = 4u * kBytes;  // four style sources
   if (g_blockCacheGranted + kBytes > kBlockCacheBudgetBytes) return false;
   void* p = fiFontMalloc(kBytes);
   if (p == nullptr) return false;
