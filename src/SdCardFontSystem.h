@@ -167,20 +167,38 @@ class SdCardFontSystem {
     // p99, so 4 KiB covers ~96% of glyphs entirely; 16 KiB blocks multiplied
     // the byte traffic ~45x and kept `fio.sd` high even at a 60% hit rate.
     // Lazily allocated (PSRAM only), LRU, capped by a process-wide budget so
-    // four style sources can never pre-allocate more than a small slice.
+    // four style sources can never pre-allocate more than a shared slice.
+    //
+    // 41k: 8 slots held only ~80 Han glyphs — one page plus carry-over — so a
+    // page still paid for its own outline bytes over and over. The regular
+    // source now keeps 256 blocks (1 MiB, the whole hot range of a
+    // frequency-ordered font); the three secondary styles keep 8. Metadata
+    // lives in PSRAM next to the data, so the internal heap sees no growth.
     struct BlockCache {
       static constexpr uint32_t kBlockBytes = 4u * 1024u;
-      static constexpr int kBlocks = 8;
+      static constexpr int kMainBlocks = 256;  // reader body source: 1 MiB
+      static constexpr int kUiBlocks = 8;      // bold/italic/bold-italic: 32 KiB
+      // Set associativity once the table is large. A 256-entry direct-mapped
+      // table at the load factor we drive it to would scan most of the array on
+      // every miss, turning the fix into the bottleneck. 64 sets x 4 ways
+      // bounds a lookup at 4 compares, and 256 consecutive 4 KiB blocks map
+      // exactly four to a set, so the hot range fits with no conflict at all.
+      static constexpr int kWays = 4;
+
       uint8_t* data = nullptr;
-      uint32_t block[kBlocks] = {};  // blockNo + 1; 0 = empty
-      uint32_t tick[kBlocks] = {};
-      uint32_t len[kBlocks] = {};    // valid bytes in that block
+      uint32_t* block = nullptr;  // PSRAM: blockNo + 1; 0 = empty
+      uint32_t* tick = nullptr;   // PSRAM: LRU stamp
+      uint32_t* len = nullptr;    // PSRAM: valid bytes in that block
+      int maxBlocks = kUiBlocks;
+      int ways = kUiBlocks;  // 8 blocks stay fully associative = 41h behaviour
+      int nSets = 1;
       uint32_t clock = 0;
       uint32_t hits = 0;    // served from a resident block (41g observation)
       uint32_t loads = 0;   // blocks fetched from SD
-      bool ensure();                                               // lazy PSRAM alloc
-      const uint8_t* find(uint32_t blockNo, uint32_t& outLen);      // nullptr on miss
-      int acquire();                                                // LRU slot, marks in-flight
+      void configure(int blocks);                                   // 41k: role picks the size
+      bool ensure();                                                // lazy PSRAM alloc
+      const uint8_t* find(uint32_t blockNo, uint32_t& outLen);       // nullptr on miss
+      int acquire(uint32_t blockNo);                                // slot in blockNo's set
       uint8_t* at(int slot) { return data + static_cast<size_t>(slot) * kBlockBytes; }
       void commit(int slot, uint32_t blockNo, uint32_t bytes);
       void release();

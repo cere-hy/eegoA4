@@ -783,6 +783,10 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
   }
   TtfSource& s = ttfSources_[style];
   s.blocks.release();     // 41g: never serve a new file from old blocks
+  // 41k: role 0 is the reader body source (UI sizes share it); the other three
+  // styles are bold/italic/bold-italic and keep the 41h 8-block footprint.
+  s.blocks.configure(style == 0 ? SdCardFontSystem::TtfSource::BlockCache::kMainBlocks
+                                : SdCardFontSystem::TtfSource::BlockCache::kUiBlocks);
   s.file = std::move(f);  // kept open; prefixRead() reads it on demand
   s.streamed = true;
   // Cache the file's head in PSRAM: an sfnt's per-glyph-fault tables (cmap,
@@ -811,51 +815,80 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
 // a 25 MB file. A block cache here is the one place that cannot be bypassed —
 // prewarm, B/W and both gray passes all read through this callback.
 namespace {
-// 41h: the budget is derived from the block geometry, never restated — one
-// source (self) may take one full block set, four style sources at most.
+// 41h: the budget is derived from the block geometry, never restated.
+// 41k: the geometry is now per role — one reader source (256 blocks) plus
+// three secondary styles (8 each) — so the ceiling is the same expression.
 size_t g_blockCacheGranted = 0;
 }  // namespace
 
+// 41k: role decides the size. Role 0 is the reader body source; UI sizes share
+// it (see addTtfSources), so 256 there also covers the 8/10/12 pt faces. Roles
+// 1-3 are bold/italic/bold-italic, which only need punctuation and Latin.
+void SdCardFontSystem::TtfSource::BlockCache::configure(const int blocks) {
+  maxBlocks = blocks > 0 ? blocks : kUiBlocks;
+  ways = (maxBlocks >= 4 * kWays) ? kWays : maxBlocks;
+  nSets = maxBlocks / ways;
+}
+
 bool SdCardFontSystem::TtfSource::BlockCache::ensure() {
   if (data) return true;
-  constexpr size_t kBytes = static_cast<size_t>(kBlocks) * kBlockBytes;
-  constexpr size_t kBlockCacheBudgetBytes = 4u * kBytes;  // four style sources
+  const size_t kBytes = static_cast<size_t>(maxBlocks) * kBlockBytes;
+  const size_t kMetaBytes = static_cast<size_t>(maxBlocks) * 3u * sizeof(uint32_t);
+  constexpr size_t kBlockCacheBudgetBytes =
+      static_cast<size_t>(kMainBlocks + 3 * kUiBlocks) * kBlockBytes;  // reader + 3 styles
   if (g_blockCacheGranted + kBytes > kBlockCacheBudgetBytes) return false;
+  // fiFontMalloc falls back to the internal heap, which has run as low as
+  // 3424 B (41f). A megabyte landing there would be fatal, so require real
+  // PSRAM headroom first: no PSRAM, no cache — straight reads instead.
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < kBytes + 32u * 1024u) return false;
   void* p = fiFontMalloc(kBytes);
   if (p == nullptr) return false;
+  void* m = fiFontMalloc(kMetaBytes);
+  if (m == nullptr) {
+    fiFontFree(p);
+    return false;
+  }
   data = static_cast<uint8_t*>(p);
-  memset(block, 0, sizeof(block));
-  memset(tick, 0, sizeof(tick));
-  memset(len, 0, sizeof(len));
+  block = static_cast<uint32_t*>(m);
+  tick = block + maxBlocks;
+  len = tick + maxBlocks;
+  memset(block, 0, kMetaBytes);
   clock = 0;
+  hits = loads = 0;
   g_blockCacheGranted += kBytes;
+  LOG_DBG("SDFS", "Outline blocks %d x %u B (%d sets x %d ways)", maxBlocks,
+          static_cast<unsigned>(kBlockBytes), nSets, ways);
   return true;
 }
 
 const uint8_t* SdCardFontSystem::TtfSource::BlockCache::find(const uint32_t blockNo, uint32_t& outLen) {
   if (data == nullptr) return nullptr;
-  for (int i = 0; i < kBlocks; ++i) {
-    if (block[i] == blockNo + 1) {
-      tick[i] = ++clock;
-      outLen = len[i];
+  const int base = static_cast<int>(blockNo % static_cast<uint32_t>(nSets)) * ways;
+  for (int i = 0; i < ways; ++i) {
+    const int slot = base + i;
+    if (block[slot] == blockNo + 1) {
+      tick[slot] = ++clock;
+      outLen = len[slot];
       ++hits;
-      return at(i);
+      return at(slot);
     }
   }
   return nullptr;
 }
 
-int SdCardFontSystem::TtfSource::BlockCache::acquire() {
-  int slot = 0;
+int SdCardFontSystem::TtfSource::BlockCache::acquire(const uint32_t blockNo) {
+  const int base = static_cast<int>(blockNo % static_cast<uint32_t>(nSets)) * ways;
+  int slot = base;
   uint32_t oldest = 0xFFFFFFFFu;
-  for (int i = 0; i < kBlocks; ++i) {
-    if (block[i] == 0) {
-      slot = i;
+  for (int i = 0; i < ways; ++i) {
+    const int s = base + i;
+    if (block[s] == 0) {
+      slot = s;
       break;
     }
-    if (tick[i] < oldest) {
-      oldest = tick[i];
-      slot = i;
+    if (tick[s] < oldest) {
+      oldest = tick[s];
+      slot = s;
     }
   }
   block[slot] = 0;  // in flight: a failed load leaves the slot empty
@@ -873,13 +906,17 @@ void SdCardFontSystem::TtfSource::BlockCache::commit(const int slot, const uint3
 void SdCardFontSystem::TtfSource::BlockCache::release() {
   if (data == nullptr) return;
   fiFontFree(data);
-  g_blockCacheGranted -= static_cast<size_t>(kBlocks) * kBlockBytes;
+  fiFontFree(block);  // tick/len are carved out of the same PSRAM block
+  g_blockCacheGranted -= static_cast<size_t>(maxBlocks) * kBlockBytes;
   data = nullptr;
-  memset(block, 0, sizeof(block));
-  memset(tick, 0, sizeof(tick));
-  memset(len, 0, sizeof(len));
+  block = nullptr;
+  tick = nullptr;
+  len = nullptr;
   clock = 0;
   hits = loads = 0;
+  maxBlocks = kUiBlocks;
+  ways = kUiBlocks;
+  nSets = 1;
 }
 
 // Serve [offset, offset+count) from the block cache, loading blocks on miss.
@@ -907,7 +944,7 @@ unsigned long SdCardFontSystem::blockRead(TtfSource& s, const unsigned long offs
       if (blockStart >= s.size) break;  // past EOF: nothing more to serve
       unsigned long want = s.size - blockStart;
       if (want > BC::kBlockBytes) want = BC::kBlockBytes;
-      const int slot = s.blocks.acquire();
+      const int slot = s.blocks.acquire(blkNo);
       const unsigned long got = SdCardFontRegistry::halFileRead(&s.file, blockStart, s.blocks.at(slot), want);
       if (got != want) break;  // short/failed read: caller falls back
       s.blocks.commit(slot, blkNo, static_cast<uint32_t>(want));
