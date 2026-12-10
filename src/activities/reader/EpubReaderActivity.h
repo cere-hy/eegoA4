@@ -76,6 +76,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // the first renderContents() commit; the panel's own first-refresh safeguard
   // is untouched.
   bool openFramePending = true;
+  // 41m: set by the reader-menu result handler when a child screen pops back to
+  // the page. The next renderBook() then repaints through the open-frame path
+  // (one GC re-pave + the Gray3 commit that rebuilds the history), cleaning the
+  // W37 half-saturated white exactly once instead of on every menu repaint.
+  bool menuReturnRefreshPending = false;
   // 000-51x 41b-11: rotation position for the banded periodic cleanup.
   uint8_t cleanupBandCursor = 0;
   // True when the refresh counter reached its cleanup point by decrementing,

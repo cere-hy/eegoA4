@@ -485,6 +485,12 @@ void EpubReaderActivity::openReaderMenu() {
                            if (!result.isCancelled) {
                              onReaderMenuConfirm(static_cast<EpubReaderMenuActivity::MenuAction>(menu.action));
                            }
+                           // 41m: the menu painted with the W37 draft, whose half-saturated white the
+                           // reader's differential pass never cleans. The next repaint of this page
+                           // runs through the open-frame path (one GC re-pave plus the Gray3 commit
+                           // that rebuilds the history), so only this pop point pays it — opening or
+                           // scrolling the menu does not.
+                           menuReturnRefreshPending = true;
                          });
 }
 
@@ -2485,6 +2491,21 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool pageHasImagesNeedingDecode = pageHasImages && page->hasImagesNeedingDecode();
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
+  // 41m: a child screen (reader menu, text settings) popped back to this page. The
+  // menu's W37 pass left the panel's white half-saturated, which the differential
+  // G3-37 never cleans. Treat this repaint as the open-frame pass: a full GC
+  // re-paves the base, and the Gray3 commit in the same render rebuilds the history
+  // so the next page turn is a plain differential. NoCleanup keeps that commit a
+  // single pass instead of the cleanup's invert pair. Image pages drive every pixel
+  // in their absolute pass already, so they only need the HALF base.
+  if (menuReturnRefreshPending) {
+    menuReturnRefreshPending = false;
+    pagesUntilFullRefresh = 1;
+    if (!pageHasImages) {
+      openFramePending = true;
+      renderer.setNextCleanupBand(freeink::gray3cleanup::kNoCleanup);
+    }
+  }
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
   const bool needsTextGrayscale = SETTINGS.textAntiAliasing;
   // 000-50x 41d-3: A4 image pages join the grayscale pass (Gray3 overlay), so
