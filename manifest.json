@@ -1,0 +1,17 @@
+{
+  "name": "eegoA4",
+  "version": "41m (f5437a72 / app 095775fe)",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "improv": false,
+      "parts": [
+        {
+          "path": "factory.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

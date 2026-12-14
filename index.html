@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="eegoA4 · 为慢速墨水屏调校的极速中文阅读固件。网页一键刷机，出厂即封版 41m（factory d80267ac / app 095775fe）。">
+<title>eegoA4 · 极速中文阅读固件 · 网页刷机</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px 48px;
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f6f6f4; color: #1c1c1a; line-height: 1.7;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  header h1 { font-size: 25px; margin: 0 0 6px; line-height: 1.4; }
+  header p { margin: 0 0 4px; color: #55554e; }
+  .badge {
+    display: inline-block; background: #1c1c1a; color: #fff; border-radius: 999px;
+    font-size: 12px; padding: 2px 10px; margin-bottom: 14px; letter-spacing: .5px;
+  }
+  section {
+    background: #fff; border: 1px solid #e4e4de; border-radius: 12px;
+    padding: 20px 22px; margin-top: 18px;
+  }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  h3 { font-size: 15px; margin: 14px 0 6px; }
+  ol, ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 4px 0; }
+  code {
+    background: #f0f0ec; border-radius: 4px; padding: 1px 6px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px;
+    word-break: break-all;
+  }
+  .action { text-align: center; padding: 28px 22px; }
+  .action h2 { margin-bottom: 6px; }
+  .action p { color: #55554e; margin: 0 0 18px; }
+  esp-web-install-button::part(button) {
+    font-size: 17px; padding: 12px 34px; border-radius: 10px;
+  }
+  .warn {
+    background: #fdf6e7; border: 1px solid #f0e2b6; border-radius: 10px;
+    padding: 12px 16px; margin-top: 16px; font-size: 14px; color: #6b5a1e;
+  }
+  .faq p { margin: 6px 0; font-size: 14px; }
+  .faq b { color: #1c1c1a; }
+  .cards { display: grid; gap: 12px; margin-top: 12px; }
+  .card {
+    border: 1px solid #e4e4de; border-radius: 10px; padding: 14px 16px;
+    background: #fbfbf9;
+  }
+  .card h3 { margin: 0 0 4px; }
+  .card p { margin: 4px 0; font-size: 14px; color: #44443e; }
+  .card a.btn {
+    display: inline-block; margin-top: 8px; padding: 7px 16px; border-radius: 8px;
+    background: #1c1c1a; color: #fff; text-decoration: none; font-size: 14px;
+  }
+  .hash { font-size: 12px; color: #6a6a60; }
+  #cdn-hint {
+    display: none; background: #fdecec; border: 1px solid #f3c2c2; border-radius: 10px;
+    padding: 12px 16px; margin-top: 16px; font-size: 14px; color: #8a2a2a;
+  }
+  footer { text-align: center; color: #8a8a80; font-size: 12px; margin-top: 26px; }
+  a { color: #2a5db0; }
+</style>
+<!-- esp-web-tools：主源 jsdelivr，失败自动回退 unpkg（照搬 Pico-plus main 页）。 -->
+<script type="module" src="https://cdn.jsdelivr.net/npm/esp-web-tools@10/dist/web/install-button.js"></script>
+<script>
+  window.addEventListener('error', function (e) {
+    var t = e && e.target;
+    if (t && t.tagName === 'SCRIPT' && /jsdelivr\.net/.test(t.src || '')) {
+      var s = document.createElement('script');
+      s.type = 'module';
+      s.src = 'https://unpkg.com/esp-web-tools@10/dist/web/install-button.js';
+      document.head.appendChild(s);
+    }
+  }, true);
+  setTimeout(function () {
+    if (!customElements.get('esp-web-install-button')) {
+      document.getElementById('cdn-hint').style.display = 'block';
+    }
+  }, 8000);
+</script>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <span class="badge">41m 封版 · f5437a72 · app 095775fe</span>
+  <h1>eegoA4 · 为慢速墨水屏调校的极速中文阅读固件</h1>
+  <p>适用硬件：eegoA4 552×768 墨水屏阅读器（ESP32-S3）。本页为第三方修改版固件，与设备原厂无关。</p>
+</header>
+
+<section>
+  <h2>它做了什么</h2>
+  <ul>
+    <li><b>极速中文翻页</b>：稳态约 0.8 秒，贴着面板物理极限；切章冷页 0.1~0.25 秒。</li>
+    <li><b>字体自由</b>：内置黑体 / 方正屏显雅宋 / LXGW 重排件 / 思源宋，设置里点一下就换，无需转换或重排。</li>
+    <li><b>纯净显示</b>：退出设置不残留灰带；stock G3-37 波形，不乱闪。</li>
+    <li><b>遥控可用</b>：遥控 UI 与按键边界已对齐。</li>
+  </ul>
+</section>
+
+<section class="action">
+  <h2>一键刷机</h2>
+  <p>用 USB 数据线连接设备后，点击下面的按钮开始。默认刷 factory（含 bootloader / 分区表 / 固件全部段）。</p>
+  <esp-web-install-button manifest="manifest.json"></esp-web-install-button>
+  <div class="warn">
+    如果之前刷过其它固件，工具会提示<b>擦除全部数据</b>——分区布局不同，需要整片擦除后再写入，确认即可。
+  </div>
+  <div id="cdn-hint">
+    刷机脚本没能加载出来（网络原因）。请更换网络环境后刷新本页重试；
+    脚本来自 jsdelivr / unpkg 两个公共 CDN。
+  </div>
+</section>
+
+<section>
+  <h2>操作步骤</h2>
+  <ol>
+    <li>用 <b>USB 数据线</b>把设备连接到电脑（部分充电线只能充电，不能传数据）；</li>
+    <li>确保设备电量充足（建议 50% 以上）；</li>
+    <li>点击上方 <b>「安装固件」</b> 按钮；</li>
+    <li>在弹窗中选择设备对应的串口（如 <code>COM3</code>、<code>USB JTAG/serial debug unit</code>），点击连接；</li>
+    <li>等待进度条走完（约 1～2 分钟），设备自动重启，刷机完成。</li>
+  </ol>
+  <p class="warn" style="margin-top:12px;background:#eef4fb;border-color:#cfe0f3;color:#234">
+    刷机需电脑版 <b>Chrome</b> 或 <b>Edge</b> 浏览器；暂不支持手机浏览器和 Safari。
+  </p>
+</section>
+
+<section>
+  <h2>三兄弟缺一不可</h2>
+  <div class="cards">
+    <div class="card">
+      <h3>① 固件（factory.bin）</h3>
+      <p>设备本体，所有速度与显示优化都在这里——没有它，什么都没有。</p>
+      <p class="hash">41m 封版 · factory sha256 <code>d80267ac141dd87b73f72161dfa5e729ccca20d9d23946f177a248353e8b115e</code></p>
+      <a class="btn" href="factory.bin" download>下载固件 factory.bin</a>
+    </div>
+    <div class="card">
+      <h3>② 配套 APK</h3>
+      <p>手机端配套工具（安装、传书与设置的入口）——装了它才能把书和设置送进设备。</p>
+      <a class="btn" href="https://github.com/cere-hy/pico-plus/raw/main/apk/ReadPicoPush.apk">下载 ReadPicoPush.apk</a>
+    </div>
+    <div class="card">
+      <h3>③ 词典数据（dict.bin）</h3>
+      <p>查词与释义功能依赖它——没有它，长按查词是空的。</p>
+      <a class="btn" href="https://github.com/cere-hy/pico-plus/releases/download/v1.0-gen10/dict.bin">下载 dict.bin（约 8.9 MB）</a>
+    </div>
+  </div>
+  <div class="warn" style="margin-top:16px">
+    只刷固件、不装 APK 或词典，功能会缺角，不是完整体验。<b>三个都装上，才是这套固件设计时的完整形态。</b>
+  </div>
+</section>
+
+<section class="faq">
+  <h2>词典怎么放</h2>
+  <p>把下载的 <code>dict.bin</code> 放到 <b>TF 卡根目录的 <code>dict</code> 文件夹</b>里（路径 <code>/sdcard/dict/dict.bin</code>；<code>/sdcard</code> 只是固件里的挂载点名，电脑上看到的就是卡盘根目录本身）。插回设备重启即可查词。文件名与位置必须严格一致。</p>
+</section>
+
+<section class="faq">
+  <h2>常见问题</h2>
+  <p><b>按钮点了没反应 / 找不到串口？</b>换一根数据线、换一个 USB 口，关掉其他可能占用串口的软件。</p>
+  <p><b>一直转圈或按钮不出现？</b>刷机脚本没加载出来，换网络环境重试（需电脑版 Chrome / Edge）。</p>
+  <p><b>刷完查不了词？</b>词典文件没放，按上面「词典怎么放」把 <code>dict.bin</code> 放进 TF 卡 <code>dict</code> 文件夹。</p>
+  <p><b>刷机有风险。</b>固件按「原样」提供，请先确认硬件型号，自行承担刷机后果。</p>
+</section>
+
+<footer>
+  eegoA4 极速中文阅读固件（第三方修改版）· 封版 41m / f5437a72 / app 095775fe ·
+  网页刷机基于 esp-web-tools（Apache-2.0）<br>
+  配套 APK 与词典数据复用自 <a href="https://github.com/cere-hy/pico-plus">pico-plus</a> 仓库。
+</footer>
+
+</div>
+</body>
+</html>
