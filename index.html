@@ -3,72 +3,131 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#fafaf8">
 <meta name="description" content="微臣 · eegoA4 带 AI 功能的手机副屏固件。手机算天下，微臣显一屏。网页一键刷机，封版 41m（factory d80267ac / app 095775fe）。">
 <title>微臣 · eegoA4 带 AI 功能的手机副屏固件 · 网页刷机</title>
 <style>
-  :root { color-scheme: light; }
+  :root {
+    color-scheme: light;
+    --ink: #1a1a18;
+    --ink-2: #54544e;
+    --ink-3: #8a8a82;
+    --line: #e7e7e2;
+    --bg: #fafaf8;
+    --card: #ffffff;
+    --soft: #f2f2ee;
+  }
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 24px 16px 48px;
-    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    background: #f6f6f4; color: #1c1c1a; line-height: 1.7;
+    margin: 0; padding: 40px 18px 64px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--ink); line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 720px; margin: 0 auto; }
-  header h1 { font-size: 25px; margin: 0 0 6px; line-height: 1.4; }
-  header p { margin: 0 0 4px; color: #55554e; }
-  header p.slogan { font-size: 17px; color: #1c1c1a; font-weight: 600; margin: 4px 0 10px; }
-  header p.compat {
-    display: inline-block; background: #fdf6e7; border: 1px solid #f0e2b6;
-    border-radius: 8px; padding: 4px 12px; font-size: 13px; color: #6b5a1e; margin: 0 0 10px;
+  .wrap { max-width: 760px; margin: 0 auto; }
+
+  /* ── 首屏：标题左 / 配套下载右 ───────────────────────── */
+  .hero {
+    display: flex; gap: 32px; align-items: flex-start; justify-content: space-between;
+    padding: 4px 2px 8px;
   }
-  .badge {
-    display: inline-block; background: #1c1c1a; color: #fff; border-radius: 999px;
-    font-size: 12px; padding: 2px 10px; margin-bottom: 14px; letter-spacing: .5px;
+  .hero-main { flex: 1 1 auto; min-width: 0; }
+  .eyebrow {
+    display: inline-block; font-size: 12px; letter-spacing: .06em; color: var(--ink-3);
+    border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; margin-bottom: 18px;
   }
+  h1 {
+    font-size: clamp(24px, 5vw, 30px); font-weight: 650; line-height: 1.35;
+    letter-spacing: -.01em; margin: 0 0 6px;
+  }
+  .slogan { font-size: 17px; color: var(--ink-2); margin: 0 0 14px; letter-spacing: .04em; }
+  .compat { font-size: 13px; color: var(--ink-2); margin: 0 0 14px; }
+  .compat b { color: var(--ink); font-weight: 600; }
+  .lede { font-size: 14px; color: var(--ink-3); margin: 0; max-width: 52ch; }
+
+  .quick-dl {
+    flex: 0 0 168px; display: flex; flex-direction: column; gap: 8px;
+    padding-top: 4px;
+  }
+  .quick-dl-label {
+    font-size: 11px; letter-spacing: .12em; color: var(--ink-3); text-transform: uppercase;
+  }
+  .pill {
+    display: block; text-align: center; padding: 9px 14px; border-radius: 10px;
+    background: var(--card); border: 1px solid var(--line); color: var(--ink);
+    text-decoration: none; font-size: 14px; font-weight: 550;
+    transition: border-color .18s ease, background .18s ease, transform .18s ease;
+  }
+  .pill:hover { border-color: var(--ink-3); background: var(--soft); }
+  .pill:active { transform: translateY(1px); }
+  .pill:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* ── 区块 ───────────────────────────────────────────── */
   section {
-    background: #fff; border: 1px solid #e4e4de; border-radius: 12px;
-    padding: 20px 22px; margin-top: 18px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 22px 24px; margin-top: 16px;
   }
-  h2 { font-size: 18px; margin: 0 0 10px; }
-  h3 { font-size: 15px; margin: 14px 0 6px; }
-  ol, ul { margin: 8px 0; padding-left: 22px; }
-  li { margin: 4px 0; }
-  code {
-    background: #f0f0ec; border-radius: 4px; padding: 1px 6px;
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px;
-    word-break: break-all;
+  h2 { font-size: 17px; font-weight: 650; margin: 0 0 12px; letter-spacing: -.005em; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 7px 0; font-size: 14.5px; color: var(--ink-2); }
+  li b { color: var(--ink); font-weight: 600; }
+
+  .action { text-align: center; padding: 30px 24px; }
+  .action h2 { margin-bottom: 4px; }
+  .action > p { color: var(--ink-3); font-size: 14px; margin: 0 0 20px; }
+  esp-web-install-button::part(button) { font-size: 16px; padding: 11px 32px; border-radius: 10px; }
+  .note {
+    font-size: 13px; color: var(--ink-3); margin-top: 16px;
+    border-top: 1px solid var(--line); padding-top: 14px;
   }
-  .action { text-align: center; padding: 28px 22px; }
-  .action h2 { margin-bottom: 6px; }
-  .action p { color: #55554e; margin: 0 0 18px; }
-  esp-web-install-button::part(button) {
-    font-size: 17px; padding: 12px 34px; border-radius: 10px;
+
+  ol { margin: 0; padding-left: 20px; }
+  ol li { font-size: 14.5px; }
+  .hint {
+    margin-top: 16px; padding: 12px 14px; background: var(--soft);
+    border-radius: 10px; font-size: 13px; color: var(--ink-2);
   }
-  .warn {
-    background: #fdf6e7; border: 1px solid #f0e2b6; border-radius: 10px;
-    padding: 12px 16px; margin-top: 16px; font-size: 14px; color: #6b5a1e;
-  }
-  .faq p { margin: 6px 0; font-size: 14px; }
-  .faq b { color: #1c1c1a; }
-  .cards { display: grid; gap: 12px; margin-top: 12px; }
-  .card {
-    border: 1px solid #e4e4de; border-radius: 10px; padding: 14px 16px;
-    background: #fbfbf9;
-  }
-  .card h3 { margin: 0 0 4px; }
-  .card p { margin: 4px 0; font-size: 14px; color: #44443e; }
+
+  /* ── 三兄弟 ─────────────────────────────────────────── */
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: var(--bg); }
+  .card h3 { font-size: 14px; font-weight: 650; margin: 0 0 6px; }
+  .card p { font-size: 13px; color: var(--ink-2); margin: 4px 0; }
+  .card .hash { font-size: 11px; color: var(--ink-3); word-break: break-all; }
   .card a.btn {
-    display: inline-block; margin-top: 8px; padding: 7px 16px; border-radius: 8px;
-    background: #1c1c1a; color: #fff; text-decoration: none; font-size: 14px;
+    display: inline-block; margin-top: 10px; padding: 7px 14px; border-radius: 9px;
+    background: var(--ink); color: #fff; text-decoration: none; font-size: 13px; font-weight: 550;
+    transition: opacity .18s ease;
   }
-  .hash { font-size: 12px; color: #6a6a60; }
+  .card a.btn:hover { opacity: .84; }
+  .card a.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  .faq p { font-size: 13.5px; color: var(--ink-2); margin: 8px 0; }
+  .faq b { color: var(--ink); font-weight: 600; }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .92em;
+    background: var(--soft); border-radius: 4px; padding: 1px 5px; word-break: break-all;
+  }
+
   #cdn-hint {
-    display: none; background: #fdecec; border: 1px solid #f3c2c2; border-radius: 10px;
-    padding: 12px 16px; margin-top: 16px; font-size: 14px; color: #8a2a2a;
+    display: none; margin-top: 16px; padding: 12px 14px; background: var(--soft);
+    border-radius: 10px; font-size: 13px; color: var(--ink-2);
   }
-  footer { text-align: center; color: #8a8a80; font-size: 12px; margin-top: 26px; }
+
+  footer { text-align: center; color: var(--ink-3); font-size: 12px; margin-top: 30px; line-height: 1.9; }
+  footer b { color: var(--ink-2); font-weight: 600; }
   a { color: #2a5db0; }
+
+  @media (max-width: 620px) {
+    body { padding: 28px 16px 48px; }
+    .hero { flex-direction: column; gap: 20px; }
+    .quick-dl { flex: 1 1 auto; width: 100%; flex-direction: row; }
+    .quick-dl-label { display: none; }
+    .quick-dl .pill { flex: 1; }
+    .cards { grid-template-columns: 1fr; }
+    section { padding: 20px; }
+  }
 </style>
 <!-- esp-web-tools：主源 jsdelivr，失败自动回退 unpkg（照搬 pico-plus main 页）。 -->
 <script type="module" src="https://cdn.jsdelivr.net/npm/esp-web-tools@10/dist/web/install-button.js"></script>
@@ -92,12 +151,19 @@
 <body>
 <div class="wrap">
 
-<header>
-  <span class="badge">41m 封版 · f5437a72 · app 095775fe</span>
-  <h1>微臣 · eegoA4 带 AI 功能的手机副屏固件</h1>
-  <p class="slogan">手机算天下，微臣显一屏。</p>
-  <p class="compat"><b>仅支持手机安卓 + eegoA4 无光版</b></p>
-  <p>适用硬件：eegoA4 无光版 552×768 墨水屏（ESP32-S3）。第三方修改版固件：既是极速中文阅读器，也是听候手机调遣的 AI 借脑、推文与壁纸副屏，与设备原厂无关。</p>
+<header class="hero">
+  <div class="hero-main">
+    <span class="eyebrow">41m 封版 · f5437a72 · app 095775fe</span>
+    <h1>微臣 · eegoA4 带 AI 功能的手机副屏固件</h1>
+    <p class="slogan">手机算天下，微臣显一屏。</p>
+    <p class="compat"><b>仅支持手机安卓 + eegoA4 无光版</b></p>
+    <p class="lede">适用硬件：eegoA4 无光版 552×768 墨水屏（ESP32-S3）。第三方修改版固件：既是极速中文阅读器，也是听候手机调遣的 AI 借脑、推文与壁纸副屏，与设备原厂无关。</p>
+  </div>
+  <aside class="quick-dl">
+    <span class="quick-dl-label">配套下载</span>
+    <a class="pill" href="https://github.com/cere-hy/pico-plus/raw/main/apk/ReadPicoPush.apk">配套 APK</a>
+    <a class="pill" href="https://github.com/cere-hy/pico-plus/releases/download/v1.0-gen10/dict.bin">词典数据</a>
+  </aside>
 </header>
 
 <section>
@@ -105,8 +171,8 @@
   <ul>
     <li><b>听候推文</b>：手机推送文章生成 push.txt，自动休眠显示壁纸，退出菜单单点全刷，不留灰带。</li>
     <li><b>借脑查词</b>：长按单词，蓝牙呈给手机 AI；释义回传，墨屏全屏呈报。</li>
-    <li><b>极速翻书</b>：稳态翻页约 0.8 秒；4KiB 块缓存 + 256 槽组相联 + 前缀缓存，切章冷页 0.1～0.25 秒。</li>
-    <li><b>字体任选</b>：内置黑体 / 方正屏显雅宋 / LXGW 重排件 / 思源宋，设置里直接切换。</li>
+    <li><b>极速翻书</b>：翻页快到约 0.8 秒一页，切到新章节的第一页也只要 0.1～0.25 秒，几乎不用等。</li>
+    <li><b>字体任选</b>：内置黑体，支持 ttf 原生字体格式，无需额外转换。</li>
     <li><b>遥控听令</b>：鼠标/视频双模式九宫格，实体键映射音量与翻页；蓝牙与 WiFi 冷切换，互不抢内存。</li>
     <li><b>纯净显示</b>：stock G3-37 波形，不乱闪；菜单退出无灰带残留。</li>
   </ul>
@@ -116,13 +182,8 @@
   <h2>一键刷机</h2>
   <p>用 USB 数据线连接设备后，点击下面的按钮开始。默认刷 factory（含 bootloader / 分区表 / 固件全部段）。</p>
   <esp-web-install-button manifest="manifest.json"></esp-web-install-button>
-  <div class="warn">
-    如果之前刷过其它固件，工具会提示<b>擦除全部数据</b>——分区布局不同，需要整片擦除后再写入，确认即可。
-  </div>
-  <div id="cdn-hint">
-    刷机脚本没能加载出来（网络原因）。请更换网络环境后刷新本页重试；
-    脚本来自 jsdelivr / unpkg 两个公共 CDN。
-  </div>
+  <div class="note">如果之前刷过其它固件，工具会提示擦除全部数据——分区布局不同，需要整片擦除后再写入，确认即可。</div>
+  <div id="cdn-hint">刷机脚本没能加载出来（网络原因）。请更换网络环境后刷新本页重试；脚本来自 jsdelivr / unpkg 两个公共 CDN。</div>
 </section>
 
 <section>
@@ -134,9 +195,7 @@
     <li>在弹窗中选择设备对应的串口（如 <code>COM3</code>、<code>USB JTAG/serial debug unit</code>），点击连接；</li>
     <li>等待进度条走完（约 1～2 分钟），设备自动重启，刷机完成。</li>
   </ol>
-  <p class="warn" style="margin-top:12px;background:#eef4fb;border-color:#cfe0f3;color:#234">
-    刷机需电脑版 <b>Chrome</b> 或 <b>Edge</b> 浏览器；暂不支持手机浏览器和 Safari。
-  </p>
+  <div class="hint">刷机需电脑版 <b>Chrome</b> 或 <b>Edge</b> 浏览器；暂不支持手机浏览器和 Safari。</div>
 </section>
 
 <section>
@@ -146,12 +205,12 @@
       <h3>① 固件（factory.bin）</h3>
       <p>设备本体，所有速度与显示优化都在这里——没有它，什么都没有。</p>
       <p class="hash">41m 封版 · factory sha256 <code>d80267ac141dd87b73f72161dfa5e729ccca20d9d23946f177a248353e8b115e</code></p>
-      <a class="btn" href="factory.bin" download>下载固件 factory.bin</a>
+      <a class="btn" href="factory.bin" download>下载固件</a>
     </div>
     <div class="card">
       <h3>② 配套 APK</h3>
       <p>手机端配套工具（安装、传书与设置的入口）——装了它才能把书和设置送进设备。</p>
-      <a class="btn" href="https://github.com/cere-hy/pico-plus/raw/main/apk/ReadPicoPush.apk">下载 ReadPicoPush.apk</a>
+      <a class="btn" href="https://github.com/cere-hy/pico-plus/raw/main/apk/ReadPicoPush.apk">下载 APK</a>
     </div>
     <div class="card">
       <h3>③ 词典数据（dict.bin）</h3>
@@ -159,9 +218,7 @@
       <a class="btn" href="https://github.com/cere-hy/pico-plus/releases/download/v1.0-gen10/dict.bin">下载 dict.bin（约 8.9 MB）</a>
     </div>
   </div>
-  <div class="warn" style="margin-top:16px">
-    只刷固件、不装 APK 或词典，功能会缺角，不是完整体验。<b>三个都装上，才是这套固件设计时的完整形态。</b>
-  </div>
+  <div class="hint" style="margin-top:16px">只刷固件、不装 APK 或词典，功能会缺角，不是完整体验。<b>三个都装上，才是这套固件设计时的完整形态。</b></div>
 </section>
 
 <section class="faq">
