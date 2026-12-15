@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#ffffff">
-<meta name="description" content="eegoA4 · 为慢速墨水屏调校的极速中文阅读固件。网页一键刷机，出厂即封版 41m（factory d80267ac / app 095775fe）。">
-<title>eegoA4 · 极速中文阅读固件 · 网页刷机</title>
+<meta name="description" content="微臣 · eegoA4 带 AI 功能的手机副屏固件。手机算天下，微臣显一屏。网页一键刷机，封版 41m（factory d80267ac / app 095775fe）。">
+<title>微臣 · eegoA4 带 AI 功能的手机副屏固件 · 网页刷机</title>
 <style>
   :root { color-scheme: light; }
   * { box-sizing: border-box; }
@@ -17,6 +17,7 @@
   .wrap { max-width: 720px; margin: 0 auto; }
   header h1 { font-size: 25px; margin: 0 0 6px; line-height: 1.4; }
   header p { margin: 0 0 4px; color: #55554e; }
+  header p.slogan { font-size: 17px; color: #1c1c1a; font-weight: 600; margin: 4px 0 10px; }
   .badge {
     display: inline-block; background: #1c1c1a; color: #fff; border-radius: 999px;
     font-size: 12px; padding: 2px 10px; margin-bottom: 14px; letter-spacing: .5px;
@@ -65,7 +66,7 @@
   footer { text-align: center; color: #8a8a80; font-size: 12px; margin-top: 26px; }
   a { color: #2a5db0; }
 </style>
-<!-- esp-web-tools：主源 jsdelivr，失败自动回退 unpkg（照搬 Pico-plus main 页）。 -->
+<!-- esp-web-tools：主源 jsdelivr，失败自动回退 unpkg（照搬 pico-plus main 页）。 -->
 <script type="module" src="https://cdn.jsdelivr.net/npm/esp-web-tools@10/dist/web/install-button.js"></script>
 <script>
   window.addEventListener('error', function (e) {
@@ -89,17 +90,20 @@
 
 <header>
   <span class="badge">41m 封版 · f5437a72 · app 095775fe</span>
-  <h1>eegoA4 · 为慢速墨水屏调校的极速中文阅读固件</h1>
-  <p>适用硬件：eegoA4 552×768 墨水屏阅读器（ESP32-S3）。本页为第三方修改版固件，与设备原厂无关。</p>
+  <h1>微臣 · eegoA4 带 AI 功能的手机副屏固件</h1>
+  <p class="slogan">手机算天下，微臣显一屏。</p>
+  <p>适用硬件：eegoA4 552×768 墨水屏（ESP32-S3）。第三方修改版固件：既是极速中文阅读器，也是听候手机调遣的 AI 借脑、推文与壁纸副屏，与设备原厂无关。</p>
 </header>
 
 <section>
-  <h2>它做了什么</h2>
+  <h2>微臣能做什么</h2>
   <ul>
-    <li><b>极速中文翻页</b>：稳态约 0.8 秒，贴着面板物理极限；切章冷页 0.1~0.25 秒。</li>
-    <li><b>字体自由</b>：内置黑体 / 方正屏显雅宋 / LXGW 重排件 / 思源宋，设置里点一下就换，无需转换或重排。</li>
-    <li><b>纯净显示</b>：退出设置不残留灰带；stock G3-37 波形，不乱闪。</li>
-    <li><b>遥控可用</b>：遥控 UI 与按键边界已对齐。</li>
+    <li><b>听候推文</b>：手机推送文章生成 push.txt，自动休眠显示壁纸，退出菜单单点全刷，不留灰带。</li>
+    <li><b>借脑查词</b>：长按单词，蓝牙呈给手机 AI；释义回传，墨屏全屏呈报。</li>
+    <li><b>极速翻书</b>：稳态翻页约 0.8 秒；4KiB 块缓存 + 256 槽组相联 + 前缀缓存，切章冷页 0.1～0.25 秒。</li>
+    <li><b>字体任选</b>：内置黑体 / 方正屏显雅宋 / LXGW 重排件 / 思源宋，设置里直接切换。</li>
+    <li><b>遥控听令</b>：鼠标/视频双模式九宫格，实体键映射音量与翻页；蓝牙与 WiFi 冷切换，互不抢内存。</li>
+    <li><b>纯净显示</b>：stock G3-37 波形，不乱闪；菜单退出无灰带残留。</li>
   </ul>
 </section>
 
